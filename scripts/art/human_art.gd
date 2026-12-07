@@ -9,6 +9,8 @@ extends RefCounted
 ##   outfit: "worker" (hi-vis vest + cap) or "casual" or "jacket"
 ##   height: float (1.0 = 1.75 m), build: float (width multiplier)
 ##   pose: "stand", "carry", "reach", "wait", "phone"
+##   realistic: bool (default true) - use the rigged models from CharacterArt
+##   role: "agent" for the baggage-services desk
 
 const SKIN := [Color(0.94, 0.78, 0.66), Color(0.86, 0.66, 0.52), Color(0.72, 0.52, 0.38), Color(0.55, 0.38, 0.26), Color(0.38, 0.25, 0.17)]
 const HAIR := [Color(0.08, 0.06, 0.05), Color(0.22, 0.14, 0.08), Color(0.45, 0.3, 0.16), Color(0.75, 0.6, 0.35), Color(0.55, 0.55, 0.55), Color(0.5, 0.2, 0.08)]
@@ -27,10 +29,16 @@ static func random_options(rng: RandomNumberGenerator, outfit: String) -> Dictio
 		"outfit": outfit,
 		"height": rng.randf_range(0.93, 1.06),
 		"build": rng.randf_range(0.92, 1.12),
+		"seed": rng.randi(),
 	}
 
 
 static func build(parent: Node3D, o: Dictionary) -> Node3D:
+	if o.get("realistic", true) and CharacterArt.available():
+		var rng := RandomNumberGenerator.new()
+		rng.seed = o.get("seed", randi())
+		var kind := "worker" if o.get("outfit", "") == "worker" else ("agent" if o.get("role", "") == "agent" else "passenger")
+		return CharacterArt.build(parent, kind, rng, o.get("pose", "stand"))
 	var root := Node3D.new()
 	parent.add_child(root)
 	var h: float = o.get("height", 1.0)
@@ -160,6 +168,9 @@ static func build(parent: Node3D, o: Dictionary) -> Node3D:
 ## `amount` 0 = standing still (arms back in their pose), 1 = full stride.
 ## Set `arms` false to keep the arms in pose (carrying something).
 static func animate_walk(person: Node3D, phase: float, amount: float, arms := true) -> void:
+	if person.has_meta("character_art"):
+		CharacterArt.animate_walk(person, phase, amount, arms)
+		return
 	var swing := sin(phase) * 28.0 * amount
 	var hl := person.get_node_or_null("HipL") as Node3D
 	var hr := person.get_node_or_null("HipR") as Node3D
@@ -184,6 +195,9 @@ static func animate_walk(person: Node3D, phase: float, amount: float, arms := tr
 
 ## Raise both arms forward as if holding a box (porters carrying a bag).
 static func set_carry(person: Node3D, on: bool) -> void:
+	if person.has_meta("character_art"):
+		CharacterArt.set_carry(person, on)
+		return
 	var upper := person.get_node_or_null("Upper") as Node3D
 	if upper == null:
 		return

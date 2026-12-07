@@ -65,6 +65,12 @@ func _run() -> void:
 		_place(p, Vector3(10.5, 0.05, 23.5), Vector3(-2.0, 0.3, 15.0))
 		await _frames(8)
 		await _save("arrivals")
+	if only == "" or only == "people":
+		var c0: Carousel = arr.carousels.values()[0]
+		var cp := c0.global_position
+		_place(p, cp + Vector3(3.2, 0.05, 4.2), cp + Vector3(0, 0.9, 0))
+		await _frames(8)
+		await _save("people")
 	if only == "" or only == "door":
 		_place(p, Vector3(7.8, 0.05, 6.0), Vector3(7.8, 1.4, 12.0))
 		await _frames(6)

@@ -225,6 +225,7 @@ func _dressing() -> void:
 	MeshKit.add(self, MeshKit.box(Vector3(0.9, 0.05, 3.3)), top, Vector3(9.6, 1.07, 13.5))
 	var o := HumanArt.random_options(RandomNumberGenerator.new(), "jacket")
 	o["shirt"] = Color(0.12, 0.28, 0.52)
+	o["role"] = "agent"
 	var agent := HumanArt.build(self, o)
 	agent.position = Vector3(10.5, 0, 13.3)
 	agent.rotation_degrees.y = 90.0

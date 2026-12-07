@@ -6,8 +6,9 @@ Every bag pays. Spend the money on upgrades, hire porters who sort for you, and
 expand the hall with a second belt and new routes.
 
 **Status:** milestone 2, a playable single-player build made with Godot 4.7 and
-GDScript. All models and textures are generated in code, so there are no
-third-party assets or licences to worry about.
+GDScript. The airport, bags and props are generated in code. The people are
+rigged MakeHuman models (CC0, public domain); see assets/characters/CREDITS.md.
+Rebuild or tweak them with the Blender scripts described there.
 
 ## Play it on Windows
 
