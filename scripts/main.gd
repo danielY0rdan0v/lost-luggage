@@ -74,6 +74,7 @@ func _ready() -> void:
 
 	state.phase_changed.connect(_on_phase_changed)
 	state.changed.connect(_apply_upgrades)
+	Settings.apply(get_tree())
 	hud.show_title(SaveGame.exists())
 	_update_mouse()
 

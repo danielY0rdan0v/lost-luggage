@@ -31,8 +31,6 @@ var _menu_open := false
 var _fps: Label
 var _fps_t := 0.0
 
-const SETTINGS_PATH := "user://settings.cfg"
-
 
 func bind(state: BusinessState) -> void:
 	_s = state
@@ -48,9 +46,8 @@ func bind(state: BusinessState) -> void:
 	_fps.offset_bottom = -12
 	_fps.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_fps)
-	var cfg := ConfigFile.new()
-	cfg.load(SETTINGS_PATH)
-	set_fps_visible(bool(cfg.get_value("display", "show_fps", false)))
+	Settings.load_settings()
+	_fps.visible = Settings.show_fps
 	state.changed.connect(_refresh)
 	state.toast.connect(show_toast)
 	state.money_popup.connect(_on_money_popup)
@@ -76,10 +73,8 @@ func show_toast(text: String, good: bool = true) -> void:
 func set_fps_visible(on: bool) -> void:
 	_fps.visible = on
 	_fps_t = 0.0
-	var cfg := ConfigFile.new()
-	cfg.load(SETTINGS_PATH)
-	cfg.set_value("display", "show_fps", on)
-	cfg.save(SETTINGS_PATH)
+	Settings.show_fps = on
+	Settings.save()
 
 
 func _input(event: InputEvent) -> void:
@@ -218,6 +213,14 @@ func show_pause() -> void:
 		resume_pressed.emit())
 	_button("Show FPS: %s  (F3)" % ("on" if _fps.visible else "off"), func() -> void:
 		set_fps_visible(not _fps.visible)
+		show_pause())
+	_button("Frame cap: %s FPS" % Settings.cap_text(), func() -> void:
+		Settings.next_cap()
+		Settings.apply(get_tree())
+		show_pause())
+	_button("Graphics: %s" % Settings.QUALITIES[Settings.quality], func() -> void:
+		Settings.next_quality()
+		Settings.apply(get_tree())
 		show_pause())
 	_button("Quit to desktop", func() -> void: quit_pressed.emit())
 

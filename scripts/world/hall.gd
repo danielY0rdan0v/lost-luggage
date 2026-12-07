@@ -66,6 +66,7 @@ static func _environment(root: Node3D) -> void:
 	env.adjustment_contrast = 1.08
 	env.adjustment_saturation = 1.05
 	var we := WorldEnvironment.new()
+	we.add_to_group("world_env")
 	we.environment = env
 	root.add_child(we)
 	var probe := ReflectionProbe.new()
@@ -146,6 +147,8 @@ static func _ceiling(root: Node3D) -> void:
 			spot.light_volumetric_fog_energy = 0.5
 			if absf(x) < 6.0 and z > -4.0 and z < 4.0 and shadows < 6:
 				spot.shadow_enabled = true
+				spot.add_to_group("shadow_lights")
+				spot.set_meta("shadow_rank", shadows)
 				shadows += 1
 			root.add_child(spot)
 
