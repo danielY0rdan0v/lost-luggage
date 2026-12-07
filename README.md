@@ -1,11 +1,13 @@
 # Lost Luggage
 
-A co-op "friendslop" game for Steam. Friends work the night shift in an airport
-baggage hall, sorting increasingly cursed luggage with clumsy physics. Sort a bag
-into the wrong cart and it bites back. Hit the quota before 6:00 AM.
+A first-person business sim for Steam. You start alone in a small airport's
+baggage hall, sorting suitcases off the belt into the right flight containers.
+Every bag pays. Spend the money on upgrades, hire porters who sort for you, and
+expand the hall with a second belt and new routes.
 
-**Status:** milestone 1, a single-player prototype built with Godot 4.7 and GDScript.
-Everything is made from primitive shapes; there are no external assets yet.
+**Status:** milestone 2, a playable single-player build made with Godot 4.7 and
+GDScript. All models and textures are generated in code, so there are no
+third-party assets or licences to worry about.
 
 ## Play it on Windows
 
@@ -30,53 +32,55 @@ Everything is made from primitive shapes; there are no external assets yet.
 
 | Action | Keyboard / mouse | Gamepad |
 | --- | --- | --- |
-| Move | WASD or arrow keys | Left stick |
-| Grab / drop a bag | E or left click | X |
+| Move / run | WASD, hold Shift to run | Left stick |
+| Look | Mouse | Right stick |
+| Pick up / drop / use computer | E or left click | X |
 | Throw the bag you hold | F or right click | B |
 | Jump | Space | A |
-| Clock in / restart | Enter | Start |
-| Quit | Esc | Back |
+| Start the day (from prep) | Enter | Start |
+| Pause | Esc or Tab | Back |
 
-- Bags come out of the hatch on the left and ride the belt.
-- Each bag has a colored tag (LHR red, JFK blue, NRT yellow). Carry or throw it
-  into the cart with the same color.
-- Wrong cart: the bag leaps out at you and knocks you over. That's a strike.
-- Bags that ride off the end of the belt land in **UNCLAIMED**. That's a strike too.
-- Sort 15 bags by 6:00 AM (a 4 minute night) to win. 6 strikes and you're fired.
+- Each workday lasts 5 minutes (06:00 to 20:00). Bags come out of the flaps and
+  ride the belt. Read the paper tag, carry the bag to the container for that
+  flight and drop it in.
+- Every bag you load correctly pays: duffels $6, suitcases $8, fragile boxes $12.
+  Throw a fragile box and it breaks (-$15).
+- Wrong container: -$10 and the bag gets pulled back out. Bags that ride off the
+  belt end land in LOST BAGS and hurt your reputation. Higher reputation means
+  more bags.
+- At the end of the day you pay $60 rent plus porter wages and the game saves.
+  Run out of money and the airport ends your contract.
+- Between days, use the office computer (the desk with the glowing screen) to buy
+  upgrades and hire porters: running shoes, grip gloves, a tag scanner, a faster
+  belt motor, better airline contracts, and the terminal expansion (second belt,
+  Paris route, room for 4 porters).
 
-Tuning numbers live at the top of `scripts/game/game_state.gd` (quota, night
-length, strikes) and `scripts/main.gd` (belt speed, spawn rate).
+Prices and pay live in `scripts/game/catalog.gd`; day length and bag rate in
+`scripts/game/business_state.gd`.
 
 ## Project layout
 
 ```
-project.godot              Godot project settings (Jolt physics, 1600x900)
-scenes/main.tscn           Entry scene; everything else is built in code
-scripts/main.gd            Wires a shift together: hall, belt, carts, bags, players
-scripts/game/game_state.gd Rules only: clock, quota, strikes, win/lose
-scripts/game/destinations.gd  Airport codes and colors
-scripts/player/player.gd   Movement, grabbing, wobbly carrying, throwing
-scripts/player/player_input.gd  One tick of a player's intent (move, jump, grab, throw)
-scripts/player/local_input.gd   Keyboard/mouse/gamepad -> PlayerInput
-scripts/bag/bag.gd         Luggage rigid body, destination tag, biting
-scripts/world/conveyor.gd  The belt
-scripts/world/sort_cart.gd Destination carts and the UNCLAIMED bin
-scripts/world/hall_builder.gd  Floor, walls, lights, camera
-scripts/ui/hud.gd          Clock, quota, strikes, messages, briefing/end screens
-tests/smoke_test.gd        Headless test that plays a scripted shift
-tools/screenshot.gd        Dev helper that renders screenshots
+project.godot                    Godot settings (Forward+, Jolt physics)
+scenes/main.tscn                 Entry scene; everything else is built in code
+scripts/main.gd                  Builds the hall, spawns bags, wires events to the rules
+scripts/game/business_state.gd   Rules: money, days, reputation, upgrades, staff
+scripts/game/catalog.gd          Prices, pay and the upgrade list
+scripts/game/save_game.gd        Save/load to user://save.json
+scripts/player/player.gd         First-person movement, aiming, carrying, throwing
+scripts/player/player_input.gd   One tick of player intent (move, look, buttons)
+scripts/player/local_input.gd    Keyboard, mouse and gamepad -> PlayerInput
+scripts/staff/porter.gd          Hired porter AI
+scripts/bag/bag.gd               Luggage physics body, kind and tag
+scripts/world/hall.gd            Building, lights and set dressing
+scripts/world/conveyor.gd        Baggage belts
+scripts/world/uld_container.gd   Airline containers and the lost-bag cage
+scripts/world/office_desk.gd     The computer desk
+scripts/art/                     Procedural meshes, materials and luggage models
+scripts/ui/hud.gd                HUD, title, office computer, report, pause
+tests/smoke_test.gd              Headless test that plays a scripted day
+tools/screenshot.gd, fp_mockup.gd  Dev helpers that render screenshots
 ```
-
-### Ready for co-op
-
-Online co-op comes in a later milestone. The code is already split along the
-lines networking needs:
-
-- A `Player` never reads the keyboard. It acts on its `PlayerInput`, which
-  `LocalInput` fills for the local player. Remote players will get theirs from
-  network packets (`PlayerInput.to_dict()` / `apply_dict()`).
-- Every rules decision goes through `GameState`, which only the host will run.
-- Players are created with `add_player(peer_id)` and labelled P1–P4.
 
 ## Development
 

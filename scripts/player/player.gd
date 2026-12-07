@@ -1,119 +1,131 @@
 class_name Player
 extends CharacterBody3D
-## A baggage handler. Moves, jumps, grabs, carries and throws bags.
+## First-person baggage handler: walk, look, pick up, carry and throw bags,
+## and use things you look at (the office computer).
 ##
-## The Player never reads the keyboard. Each tick it reads `input`, which the
-## owner fills in (LocalInput for this PC; later, network packets for remote
-## players). `peer_id` is which player this is in a multiplayer session.
+## Reads only `input` (a PlayerInput); never the keyboard directly.
 
-signal bitten
+signal looked_at_changed(text: String)
 
-const SPEED := 5.5
-const ACCEL := 24.0
-const AIR_ACCEL := 6.0
-const STUN_ACCEL := 3.0
-const JUMP_VELOCITY := 5.0
-const GRAB_RANGE := 1.5
-const HOLD_DIST := 1.15
-const HOLD_HEIGHT := 1.6
+const EYE_HEIGHT := 1.65
+const WALK_SPEED := 3.6
+const SPRINT_MULT := 1.5
+const ACCEL := 14.0
+const JUMP_VELOCITY := 4.2
+const REACH := 2.6
+const SCAN_REACH := 12.0
+const HOLD_DIST := 1.25
 ## If a carried bag gets snagged this far from your hands, you drop it.
-const SLIP_DIST := 2.2
-const THROW_SPEED := 7.5
-const PUSH_STRENGTH := 60.0
-
-@export var peer_id := 1
-@export var player_color := Color(1.0, 0.5, 0.05)
+const SLIP_DIST := 1.8
+const THROW_SPEED := 6.0
 
 var input := PlayerInput.new()
-var controls_enabled := false
-var facing := Vector3(0, 0, -1)
+var controls_enabled := true
 var held: Bag = null
+var camera: Camera3D
+var hands: Node3D
 var spawn_point := Vector3.ZERO
+## Upgrade effects, set by the game from BusinessState.
+var speed_mult := 1.0
+var grip_mult := 1.0
+var scan_range := 3.0
 
-var _stun := 0.0
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
-var _arms: Array[Node3D] = []
+var _pitch := 0.0
+var _look_text := ""
+var _bob := 0.0
 
 
 func _ready() -> void:
 	add_to_group("players")
-	floor_snap_length = 0.2
+	collision_layer = Layers.PLAYER
+	collision_mask = Layers.WORLD | Layers.BAGS
 	var shape := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
-	cap.radius = 0.4
-	cap.height = 1.7
+	cap.radius = 0.32
+	cap.height = 1.75
 	shape.shape = cap
-	shape.position.y = 0.85
+	shape.position.y = 0.875
 	add_child(shape)
-	_build_visual()
+	camera = Camera3D.new()
+	camera.fov = 72.0
+	camera.near = 0.05
+	camera.position.y = EYE_HEIGHT
+	camera.current = true
+	add_child(camera)
+	_build_hands()
 
 
 func _physics_process(delta: float) -> void:
+	if controls_enabled:
+		rotate_y(-input.look.x)
+		_pitch = clampf(_pitch - input.look.y, deg_to_rad(-85), deg_to_rad(85))
+		camera.rotation.x = _pitch
+
 	if not is_on_floor():
 		velocity.y -= _gravity * delta
-
-	var move := Vector3.ZERO
-	var can_act := controls_enabled and _stun <= 0.0
-	if _stun > 0.0:
-		_stun -= delta
-	elif controls_enabled:
-		move = Vector3(input.move.x, 0.0, input.move.y)
-		if move.length() > 1.0:
-			move = move.normalized()
-
-	var accel := ACCEL if is_on_floor() else AIR_ACCEL
-	if _stun > 0.0:
-		accel = STUN_ACCEL
-	var target := move * SPEED * _carry_speed_factor()
-	var hv := Vector2(velocity.x, velocity.z).move_toward(Vector2(target.x, target.z), accel * delta)
-	velocity.x = hv.x
-	velocity.z = hv.y
-
-	if move.length() > 0.1:
-		facing = facing.lerp(move.normalized(), clampf(12.0 * delta, 0.0, 1.0))
-		facing.y = 0.0
-		facing = facing.normalized() if facing.length() > 0.01 else move.normalized()
-	rotation.y = atan2(-facing.x, -facing.z)
-
-	if can_act:
+	var wish := Vector3.ZERO
+	if controls_enabled:
+		wish = (global_basis * Vector3(input.move.x, 0, input.move.y))
+		wish.y = 0
+		wish = wish.limit_length(1.0)
 		if input.jump and is_on_floor():
 			velocity.y = JUMP_VELOCITY
+	var speed := WALK_SPEED * speed_mult * (SPRINT_MULT if input.sprint else 1.0) * _carry_factor()
+	var hv := Vector2(velocity.x, velocity.z).move_toward(Vector2(wish.x, wish.z) * speed, ACCEL * delta)
+	velocity.x = hv.x
+	velocity.z = hv.y
+	move_and_slide()
+	_push_bodies()
+
+	if controls_enabled:
 		if input.throw and held:
 			throw_held()
-		elif input.grab:
+		elif input.interact:
 			if held:
 				release()
 			else:
-				try_grab()
+				_interact()
 	input.consume_edges()
-
-	move_and_slide()
-	_push_bodies()
 	_update_held()
-	_animate(delta)
+	_update_look_text()
+	_animate_hands(delta, hv.length())
 
 
 func hold_point() -> Vector3:
-	return global_position + facing * HOLD_DIST + Vector3.UP * HOLD_HEIGHT
+	return camera.global_position - camera.global_basis.z * HOLD_DIST + Vector3.DOWN * 0.15
 
 
-func try_grab() -> void:
-	var center := global_position + facing * 0.8 + Vector3.UP * 0.7
-	var best: Bag = null
-	var best_d := GRAB_RANGE
-	for node in get_tree().get_nodes_in_group("bags"):
-		var b := node as Bag
-		if b == null or b.state != Bag.State.LOOSE or b.holder != null:
-			continue
-		var d := b.global_position.distance_to(center)
-		if d < best_d:
-			best_d = d
-			best = b
-	if best:
-		held = best
-		best.on_grabbed(self)
-		add_collision_exception_with(best)
-		best.add_collision_exception_with(self)
+## What the crosshair is on, within `reach`.
+func aim(reach: float, exclude_held := true) -> Dictionary:
+	var from := camera.global_position
+	var to := from - camera.global_basis.z * reach
+	var q := PhysicsRayQueryParameters3D.create(from, to)
+	var ex: Array[RID] = [get_rid()]
+	if exclude_held and held:
+		ex.append(held.get_rid())
+	q.exclude = ex
+	return get_world_3d().direct_space_state.intersect_ray(q)
+
+
+func _interact() -> void:
+	var hit := aim(REACH)
+	if hit.is_empty():
+		return
+	var c: Object = hit["collider"]
+	if c is Bag:
+		grab(c)
+	elif c is Node and (c as Node).has_method("interact"):
+		c.interact(self)
+
+
+func grab(b: Bag) -> void:
+	if b.state != Bag.State.LOOSE or b.holder != null:
+		return
+	held = b
+	b.on_grabbed(self)
+	add_collision_exception_with(b)
+	b.add_collision_exception_with(self)
 
 
 func release() -> void:
@@ -131,17 +143,8 @@ func throw_held() -> void:
 	var b := held
 	release()
 	if is_instance_valid(b):
-		b.linear_velocity = Vector3(velocity.x, 0.0, velocity.z) + facing * THROW_SPEED + Vector3.UP * 3.0
-
-
-## Called by an angry bag (or anything else that wants to bowl you over).
-func knock_back(dir: Vector3) -> void:
-	release()
-	_stun = 1.2
-	var flat := Vector3(dir.x, 0.0, dir.z)
-	flat = flat.normalized() if flat.length() > 0.01 else -facing
-	velocity = flat * 7.0 + Vector3.UP * 4.0
-	bitten.emit()
+		var fwd := -camera.global_basis.z
+		b.linear_velocity = Vector3(velocity.x, 0, velocity.z) + fwd * THROW_SPEED * grip_mult + Vector3.UP * 1.5
 
 
 func respawn() -> void:
@@ -150,10 +153,8 @@ func respawn() -> void:
 	velocity = Vector3.ZERO
 
 
-func _carry_speed_factor() -> float:
-	if held == null:
-		return 1.0
-	return 1.0 - clampf(held.mass / 50.0, 0.1, 0.4)
+func _carry_factor() -> float:
+	return 1.0 if held == null else 1.0 - clampf(held.mass / 60.0, 0.05, 0.3)
 
 
 func _update_held() -> void:
@@ -166,140 +167,83 @@ func _update_held() -> void:
 	if to.length() > SLIP_DIST:
 		release()
 		return
-	# A springy, slightly saggy grip: heavy bags lag behind and swing about.
-	var stiffness := 55.0 / clampf(held.mass / 8.0, 1.0, 2.5)
-	var rel_vel := held.linear_velocity - Vector3(velocity.x, 0.0, velocity.z)
-	var force := to * stiffness - rel_vel * 7.0 + Vector3.UP * _gravity * 0.97
+	var stiffness := 60.0 * grip_mult / clampf(held.mass / 10.0, 1.0, 2.0)
+	var rel := held.linear_velocity - Vector3(velocity.x, 0, velocity.z)
+	var force := to * stiffness - rel * 9.0 + Vector3.UP * _gravity * 0.98
 	held.apply_central_force(force * held.mass)
+	# Keep it roughly facing the same way as you so it doesn't spin wildly.
+	var yaw_err := wrapf(global_rotation.y - held.global_rotation.y, -PI, PI)
+	held.apply_torque(Vector3(-held.angular_velocity.x * 2.0, yaw_err * 6.0 - held.angular_velocity.y * 2.0, -held.angular_velocity.z * 2.0) * held.mass * 0.2)
 
 
 func _push_bodies() -> void:
 	for i in get_slide_collision_count():
 		var c := get_slide_collision(i)
 		var body := c.get_collider() as RigidBody3D
-		if body == null or body == held:
+		if body == null or body == held or body.freeze:
 			continue
 		var n := -c.get_normal()
-		n.y = 0.0
+		n.y = 0
 		if n.length() > 0.01:
-			body.apply_central_impulse(n.normalized() * PUSH_STRENGTH * get_physics_process_delta_time())
+			body.apply_central_impulse(n.normalized() * 40.0 * get_physics_process_delta_time())
 
 
-func _build_visual() -> void:
-	var vest := _mat(player_color)
-	vest.emission_enabled = true
-	vest.emission = player_color
-	vest.emission_energy_multiplier = 0.15
-	var skin := _mat(Color(0.85, 0.68, 0.55))
-	var dark := _mat(Color(0.12, 0.13, 0.17))
-	var white := _mat(Color(0.95, 0.95, 0.95))
-	var stripe := _mat(Color(0.85, 0.85, 0.8))
-	stripe.emission_enabled = true
-	stripe.emission = Color(0.9, 0.9, 0.85)
-	stripe.emission_energy_multiplier = 0.4
-
-	var body := MeshInstance3D.new()
-	var cap := CapsuleMesh.new()
-	cap.radius = 0.4
-	cap.height = 1.25
-	body.mesh = cap
-	body.material_override = vest
-	body.position.y = 0.65
-	add_child(body)
-	var band := MeshInstance3D.new()
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = 0.41
-	cyl.bottom_radius = 0.41
-	cyl.height = 0.08
-	band.mesh = cyl
-	band.material_override = stripe
-	band.position.y = 0.75
-	add_child(band)
-
-	var head := MeshInstance3D.new()
-	var sphere := SphereMesh.new()
-	sphere.radius = 0.3
-	sphere.height = 0.6
-	head.mesh = sphere
-	head.material_override = skin
-	head.position.y = 1.45
-	add_child(head)
-	for x in [-0.11, 0.11]:
-		var eye := MeshInstance3D.new()
-		var em := SphereMesh.new()
-		em.radius = 0.07
-		em.height = 0.14
-		eye.mesh = em
-		eye.material_override = white
-		eye.position = Vector3(x, 1.5, -0.25)
-		add_child(eye)
-		var pupil := MeshInstance3D.new()
-		var pm := SphereMesh.new()
-		pm.radius = 0.035
-		pm.height = 0.07
-		pupil.mesh = pm
-		pupil.material_override = dark
-		pupil.position = Vector3(x, 1.5, -0.31)
-		add_child(pupil)
-	# Cap with a visor so you can tell which way you face.
-	var hat := MeshInstance3D.new()
-	var hm := CylinderMesh.new()
-	hm.top_radius = 0.27
-	hm.bottom_radius = 0.31
-	hm.height = 0.14
-	hat.mesh = hm
-	hat.material_override = dark
-	hat.position.y = 1.7
-	add_child(hat)
-	var visor := MeshInstance3D.new()
-	var vm := BoxMesh.new()
-	vm.size = Vector3(0.4, 0.04, 0.25)
-	visor.mesh = vm
-	visor.material_override = dark
-	visor.position = Vector3(0, 1.65, -0.35)
-	add_child(visor)
-	# Arms: pivot at the shoulder, swing forward when carrying.
-	for x in [-0.45, 0.45]:
-		var pivot := Node3D.new()
-		pivot.position = Vector3(x, 1.05, 0)
-		add_child(pivot)
-		var arm := MeshInstance3D.new()
-		var am := CapsuleMesh.new()
-		am.radius = 0.09
-		am.height = 0.6
-		arm.mesh = am
-		arm.material_override = vest
-		arm.position.y = -0.25
-		pivot.add_child(arm)
-		_arms.append(pivot)
-
-	var tag := Label3D.new()
-	tag.text = "P%d" % peer_id
-	tag.position.y = 2.15
-	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	tag.font_size = 40
-	tag.outline_size = 10
-	tag.pixel_size = 0.006
-	tag.modulate = player_color.lightened(0.3)
-	add_child(tag)
+func _update_look_text() -> void:
+	var text := ""
+	if held:
+		text = held.describe(true) + "\n[E] Drop    [F] Throw"
+	else:
+		var hit := aim(maxf(REACH, scan_range))
+		if not hit.is_empty():
+			var dist := camera.global_position.distance_to(hit["position"])
+			var c: Object = hit["collider"]
+			if c is Bag:
+				var b := c as Bag
+				if b.state == Bag.State.LOOSE:
+					text = b.describe(dist <= scan_range)
+					if dist <= REACH and b.holder == null:
+						text += "\n[E] Pick up"
+			elif c is UldContainer and dist <= 6.0:
+				var u := c as UldContainer
+				text = "Lost bags" if u.destination < 0 else "Container  %s  %s  ·  %s" % [Destinations.code(u.destination), Destinations.city(u.destination), Destinations.flight(u.destination)]
+			elif c is Node and (c as Node).has_method("interact_text") and dist <= REACH:
+				text = c.interact_text()
+	if text != _look_text:
+		_look_text = text
+		looked_at_changed.emit(text)
 
 
-func _animate(delta: float) -> void:
-	var target_pitch := deg_to_rad(80.0) if held else 0.0
-	if _stun > 0.0:
-		target_pitch = deg_to_rad(160.0)
-	var walk := Vector2(velocity.x, velocity.z).length()
-	var swing := sin(Time.get_ticks_msec() * 0.012) * clampf(walk / SPEED, 0.0, 1.0) * 0.6
-	for i in _arms.size():
-		var side := 1.0 if i == 0 else -1.0
-		var want := target_pitch + (0.0 if held else swing * side)
-		_arms[i].rotation.x = lerp_angle(_arms[i].rotation.x, want, clampf(14.0 * delta, 0.0, 1.0))
-	# Wobble while stunned.
-	rotation.z = sin(Time.get_ticks_msec() * 0.03) * 0.25 if _stun > 0.0 else 0.0
+func _build_hands() -> void:
+	hands = Node3D.new()
+	camera.add_child(hands)
+	var vest := MatKit.pbr(Color(0.75, 0.9, 0.1), 0.7, 0.0, 0.4, 0.4, 6.0)
+	var reflect := MatKit.pbr(Color(0.75, 0.75, 0.75), 0.25, 0.6)
+	var glove := MatKit.pbr(Color(0.07, 0.07, 0.08), 0.75, 0.0, 0.5, 0.5, 8.0)
+	for side in [-1.0, 1.0]:
+		var arm := Node3D.new()
+		arm.name = "Arm%s" % ("L" if side < 0 else "R")
+		hands.add_child(arm)
+		arm.position = Vector3(side * 0.36, -0.68, -0.3)
+		arm.rotation_degrees = Vector3(-70, 0, side * 10)
+		var sleeve := CapsuleMesh.new()
+		sleeve.radius = 0.055
+		sleeve.height = 0.55
+		var s := MeshKit.add(arm, sleeve, vest, Vector3(0, 0.08, 0))
+		s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		MeshKit.add(arm, MeshKit.cylinder(0.058, 0.045, 20), reflect, Vector3(0, 0.12, 0)).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		MeshKit.add(arm, MeshKit.rounded_box(Vector3(0.1, 0.14, 0.08), 0.035, 3), glove, Vector3(0, 0.4, 0)).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		MeshKit.add(arm, MeshKit.rounded_box(Vector3(0.03, 0.075, 0.03), 0.014, 2), glove, Vector3(side * -0.05, 0.41, -0.035)).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
-static func _mat(c: Color) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = c
-	m.roughness = 0.6
-	return m
+func _animate_hands(delta: float, speed: float) -> void:
+	_bob += delta * speed * 2.2
+	var bob := Vector3(sin(_bob) * 0.012, absf(cos(_bob)) * 0.015, 0)
+	for arm: Node3D in hands.get_children():
+		var side := -1.0 if arm.name == "ArmL" else 1.0
+		var target_pos := Vector3(side * 0.36, -0.68, -0.3)
+		var target_rot := Vector3(-70, 0, side * 10)
+		if held:
+			target_pos = Vector3(side * 0.38, -0.62, -0.42)
+			target_rot = Vector3(-48, side * -22, side * -4)
+		arm.position = arm.position.lerp(target_pos + bob, clampf(10 * delta, 0, 1))
+		arm.rotation_degrees = arm.rotation_degrees.lerp(target_rot, clampf(10 * delta, 0, 1))

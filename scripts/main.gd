@@ -1,181 +1,308 @@
 extends Node3D
-## Wires one night shift together: builds the hall, spawns bags and players,
-## routes input, and turns world events into GameState calls.
-##
-## Co-op seams: players are created by `add_player(peer_id)`, each owns a
-## PlayerInput that is filled here for the local player only, and every rules
-## decision goes through GameState. When networking is added, the host keeps
-## running this logic and clients just send their PlayerInput.
+## Wires the game together: builds the hall from BusinessState (so upgrades
+## change the world), spawns bags, routes input, and turns world events into
+## BusinessState calls.
 
-const BELT_Z := -5.0
-const BELT_START_X := -11.5
-const BELT_END_X := 6.0
-const BELT_HEIGHT := 0.8
-const BELT_SPEED := 1.4
-const MAX_LOOSE_BAGS := 24
-const PLAYER_COLORS: Array[Color] = [
-	Color(1.0, 0.5, 0.05), Color(0.2, 0.85, 0.4), Color(0.8, 0.3, 0.95), Color(0.2, 0.8, 0.95),
-]
+const BELT1_CENTER := Vector3(-2.0, 0, -2.6)
+const BELT1_LENGTH := 14.0
+const BELT2_CENTER := Vector3(-11.2, 0, 2.6)
+const BELT2_LENGTH := 7.0
+const CONTAINER_Z := 1.2
+const CONTAINER_XS := [-7.2, -4.6, -2.0, 0.6]
+const AISLE_Z := -0.4
+const MAX_BAGS := 30
 
-var game: GameState
+var state: BusinessState
 var hud: Hud
-var players: Array[Player] = []
-var local_peer_id := 1
+var player: Player
+var belts: Array[Conveyor] = []
+var containers: Array[UldContainer] = []
+var porters: Array[Porter] = []
+var board: Label3D
+## Tests set this false to drive the player themselves.
+var use_local_input := true
 
-var _local_input := LocalInput.new()
+var _input: LocalInput
 var _rng := RandomNumberGenerator.new()
-var _spawn_timer := 1.5
+var _spawn_acc := 0.0
+var _next_belt := 0
 var _bags_root: Node3D
+var _expansion_root: Node3D
+var _built_expansion := false
+var _paused := false
 
 
 func _ready() -> void:
 	_rng.randomize()
 	LocalInput.ensure_actions()
+	_input = LocalInput.new()
+	add_child(_input)
 
-	game = GameState.new()
-	game.name = "GameState"
-	add_child(game)
+	state = BusinessState.new()
+	state.name = "BusinessState"
+	add_child(state)
 
-	HallBuilder.build(self)
-	_build_belt_and_carts()
+	Hall.build(self)
 	_bags_root = Node3D.new()
 	_bags_root.name = "Bags"
 	add_child(_bags_root)
+	_build_base_layout()
 
-	add_player(local_peer_id)
+	player = Player.new()
+	player.name = "Player"
+	player.spawn_point = Vector3(3.0, 0.05, 0.6)
+	player.position = player.spawn_point
+	add_child(player)
+	player.looked_at_changed.connect(func(t: String) -> void: hud.set_prompt(t))
 
 	hud = Hud.new()
 	add_child(hud)
-	hud.bind(game)
-	game.phase_changed.connect(_on_phase_changed)
+	hud.bind(state)
+	hud.new_game_pressed.connect(_on_new_game)
+	hud.continue_pressed.connect(_on_continue)
+	hud.start_day_pressed.connect(func() -> void: state.start_day())
+	hud.next_day_pressed.connect(func() -> void: state.next_day())
+	hud.resume_pressed.connect(func() -> void: _set_paused(false))
+	hud.quit_pressed.connect(func() -> void: get_tree().quit())
+	hud.menu_closed.connect(_update_mouse)
+
+	state.phase_changed.connect(_on_phase_changed)
+	state.changed.connect(_apply_upgrades)
+	hud.show_title(SaveGame.exists())
+	_update_mouse()
 
 
-func add_player(peer_id: int) -> Player:
-	var p := Player.new()
-	p.name = "Player%d" % peer_id
-	p.peer_id = peer_id
-	p.player_color = PLAYER_COLORS[(peer_id - 1) % PLAYER_COLORS.size()]
-	p.spawn_point = Vector3(-1.5 + 1.0 * players.size(), 0.1, 0.0)
-	p.position = p.spawn_point
-	p.bitten.connect(func() -> void: hud.show_toast("Ouch! Bitten by a bag!", false))
-	add_child(p)
-	players.append(p)
-	return p
+# ------------------------------------------------------------------ layout
+
+func _build_base_layout() -> void:
+	var belt := _add_belt(BELT1_CENTER, 0.0, BELT1_LENGTH)
+	belt.name = "Belt1"
+	_add_container(Destinations.UNCLAIMED, Vector3(BELT1_CENTER.x + BELT1_LENGTH / 2 + 1.05, 0, BELT1_CENTER.z), -90.0)
+	for i in Destinations.BASE_COUNT:
+		_add_container(i, Vector3(CONTAINER_XS[i], 0, CONTAINER_Z), 180.0)
+	var desk := OfficeDesk.new()
+	desk.name = "OfficeDesk"
+	desk.position = Vector3(7.5, 0, 2.2)
+	desk.rotation_degrees.y = 180.0
+	add_child(desk)
+	desk.setup()
+	desk.used.connect(_open_computer)
+	board = Hall.departures_board(self, Destinations.BASE_COUNT)
+
+
+func _build_expansion() -> void:
+	if _built_expansion:
+		return
+	_built_expansion = true
+	var belt := _add_belt(BELT2_CENTER, 90.0, BELT2_LENGTH)
+	belt.name = "Belt2"
+	_add_container(Destinations.UNCLAIMED, Vector3(BELT2_CENTER.x, 0, BELT2_CENTER.z - BELT2_LENGTH / 2 - 1.05), 0.0)
+	_add_container(3, Vector3(CONTAINER_XS[3], 0, CONTAINER_Z), 180.0)
+	Hall.update_board(board, state.destination_count())
+	for p in porters:
+		p.belts = belts
+		p.containers = containers
+
+
+func _add_belt(center: Vector3, yaw: float, length: float) -> Conveyor:
+	var belt := Conveyor.new()
+	belt.position = center
+	belt.rotation_degrees.y = yaw
+	add_child(belt)
+	belt.setup(length, 1.2)
+	belt.set_running(false)
+	belts.append(belt)
+	return belt
+
+
+func _add_container(dest: int, pos: Vector3, yaw: float) -> UldContainer:
+	var c := UldContainer.new()
+	c.name = "Container_%s" % ("Lost%d" % containers.size() if dest < 0 else Destinations.code(dest))
+	c.position = pos
+	c.rotation_degrees.y = yaw
+	add_child(c)
+	c.setup(dest)
+	c.bag_landed.connect(_on_bag_landed)
+	containers.append(c)
+	return c
+
+
+func _apply_upgrades() -> void:
+	if state.has("expansion") and not _built_expansion:
+		_build_expansion()
+	player.speed_mult = 1.25 if state.has("shoes") else 1.0
+	player.grip_mult = 1.35 if state.has("gloves") else 1.0
+	player.scan_range = Player.SCAN_REACH if state.has("scanner") else 3.0
+	for b in belts:
+		b.speed = 1.6 if state.has("motor") else 1.2
+		b.set_running(state.phase == BusinessState.Phase.WORKDAY)
+	_sync_porters()
+
+
+func _sync_porters() -> void:
+	while porters.size() < state.porters:
+		var p := Porter.new()
+		p.name = "Porter%d" % (porters.size() + 1)
+		p.position = Vector3(6.0 - porters.size() * 0.8, 0.05, 4.0)
+		p.aisle_z = AISLE_Z
+		p.belts = belts
+		p.containers = containers
+		add_child(p)
+		porters.append(p)
+	while porters.size() > state.porters:
+		var p: Porter = porters.pop_back()
+		p.release()
+		p.queue_free()
+	for p in porters:
+		p.working = state.phase == BusinessState.Phase.WORKDAY
+
+
+# ------------------------------------------------------------------ flow
+
+func _on_new_game() -> void:
+	SaveGame.erase()
+	_clear_bags()
+	state.reset_new_game()
+	hud.close_menu()
+	SaveGame.save(state)
+	_update_mouse()
+
+
+func _on_continue() -> void:
+	_clear_bags()
+	if not SaveGame.load_into(state):
+		state.reset_new_game()
+	hud.close_menu()
+	_update_mouse()
+
+
+func _on_phase_changed(phase: BusinessState.Phase) -> void:
+	_apply_upgrades()
+	match phase:
+		BusinessState.Phase.WORKDAY:
+			_spawn_acc = 0.6
+		BusinessState.Phase.REPORT:
+			player.release()
+			_clear_bags()
+			SaveGame.save(state)
+			hud.show_report(state.last_report, false)
+		BusinessState.Phase.BANKRUPT:
+			player.release()
+			_clear_bags()
+			SaveGame.erase()
+			hud.show_report(state.last_report, true)
+		BusinessState.Phase.PREP:
+			player.respawn()
+			SaveGame.save(state)
+	_update_mouse()
+
+
+func _open_computer() -> void:
+	player.release()
+	hud.show_computer()
+	_update_mouse()
+
+
+func _set_paused(on: bool) -> void:
+	_paused = on
+	get_tree().paused = false # world keeps running; only the menu blocks input
+	if on:
+		hud.show_pause()
+	else:
+		hud.close_menu()
+	_update_mouse()
+
+
+func _update_mouse() -> void:
+	var menu := hud != null and hud.is_menu_open()
+	_input.enabled = not menu and use_local_input
+	player.controls_enabled = not menu
+	if DisplayServer.get_name() == "headless":
+		return
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if menu else Input.MOUSE_MODE_CAPTURED
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("quit"):
-		get_tree().quit()
-	elif event.is_action_pressed("start"):
-		match game.phase:
-			GameState.Phase.BRIEFING:
-				game.start_shift()
-			GameState.Phase.WON, GameState.Phase.LOST:
-				get_tree().reload_current_scene()
+	if event.is_action_pressed("pause") and state.phase != BusinessState.Phase.TITLE:
+		if _paused:
+			_set_paused(false)
+		elif not hud.is_menu_open():
+			_set_paused(true)
+		else:
+			hud.close_menu()
+			_update_mouse()
+	elif event.is_action_pressed("start_day") and state.phase == BusinessState.Phase.PREP and not hud.is_menu_open():
+		state.start_day()
+	elif event is InputEventMouseButton and event.pressed and not hud.is_menu_open() and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		_update_mouse()
 
 
 func _physics_process(delta: float) -> void:
-	for p in players:
-		if p.peer_id == local_peer_id:
-			_local_input.poll_into(p.input)
-		if p.global_position.y < -5.0:
-			p.respawn()
+	if use_local_input:
+		_input.poll_into(player.input, delta)
+	if player.global_position.y < -5.0:
+		player.respawn()
 
-	if game.is_running():
-		_spawn_timer -= delta
-		if _spawn_timer <= 0.0:
-			_spawn_timer = lerpf(7.0, 4.0, game.progress()) * _rng.randf_range(0.8, 1.2)
+	if state.phase == BusinessState.Phase.WORKDAY:
+		_spawn_acc += delta * state.bag_rate()
+		while _spawn_acc >= 1.0:
+			_spawn_acc -= 1.0
 			_spawn_bag()
 
 	for node in get_tree().get_nodes_in_group("bags"):
 		var bag := node as Bag
 		if bag and bag.state == Bag.State.LOOSE and bag.global_position.y < -5.0:
 			bag.mark_lost()
-			game.register_strike("A %s bag fell out of the hall!" % Destinations.code(bag.destination))
+			state.bag_unclaimed()
 
 
-func spawn_bag(dest: int = -1) -> Bag:
-	return _spawn_bag(dest)
+func spawn_bag(dest: int = -1, kind: String = "", belt_index: int = -1) -> Bag:
+	return _spawn_bag(dest, kind, belt_index)
 
 
-func _spawn_bag(dest: int = -1) -> Bag:
-	if get_tree().get_nodes_in_group("bags").size() >= MAX_LOOSE_BAGS:
+func _spawn_bag(dest: int = -1, kind: String = "", belt_index: int = -1) -> Bag:
+	if get_tree().get_nodes_in_group("bags").size() >= MAX_BAGS:
 		return null
 	if dest < 0:
-		dest = _rng.randi_range(0, Destinations.count() - 1)
+		dest = _rng.randi_range(0, state.destination_count() - 1)
+	if kind == "":
+		kind = Bag.KINDS[_rng.randi() % Bag.KINDS.size()]
+	if belt_index < 0:
+		belt_index = _next_belt % belts.size()
+		_next_belt += 1
+	var belt := belts[belt_index]
 	var bag := Bag.new()
-	bag.setup(dest, _rng)
-	bag.position = Vector3(BELT_START_X + 1.0, BELT_HEIGHT + bag.size.y / 2 + 0.3, BELT_Z)
-	bag.rotation.y = _rng.randf_range(-0.3, 0.3)
+	bag.setup(dest, kind, _rng)
+	bag.damaged.connect(func(_b: Bag) -> void: state.bag_damaged())
 	_bags_root.add_child(bag)
+	bag.global_position = belt.spawn_point() + Vector3.UP * (bag.size.y / 2 + 0.05)
+	bag.global_rotation.y = belt.global_rotation.y + _rng.randf_range(-0.25, 0.25)
 	return bag
 
 
-func _build_belt_and_carts() -> void:
-	var belt := Conveyor.new()
-	belt.name = "Belt"
-	var length := BELT_END_X - BELT_START_X
-	belt.position = Vector3((BELT_START_X + BELT_END_X) / 2, 0, BELT_Z)
-	add_child(belt)
-	belt.setup(length, 1.6, BELT_HEIGHT, BELT_SPEED)
-
-	# The hatch bags come out of.
-	var hatch_mat := StandardMaterial3D.new()
-	hatch_mat.albedo_color = Color(0.08, 0.08, 0.1)
-	var hatch := MeshInstance3D.new()
-	var hm := BoxMesh.new()
-	hm.size = Vector3(1.0, 2.2, 2.4)
-	hatch.mesh = hm
-	hatch.material_override = hatch_mat
-	hatch.position = Vector3(BELT_START_X - 0.3, 1.1, BELT_Z)
-	add_child(hatch)
-
-	# Unclaimed bin catches whatever rides off the end of the belt.
-	var bin := SortCart.new()
-	bin.name = "UnclaimedBin"
-	bin.position = Vector3(BELT_END_X + 1.5, 0, BELT_Z)
-	add_child(bin)
-	bin.setup(Destinations.UNCLAIMED, Vector3(2.2, 0.5, 2.2))
-	bin.bag_landed.connect(_on_bag_landed)
-
-	var xs := [-6.5, 0.0, 6.5]
-	for i in Destinations.count():
-		var cart := SortCart.new()
-		cart.name = "Cart_%s" % Destinations.code(i)
-		cart.position = Vector3(xs[i], 0, 4.0)
-		add_child(cart)
-		cart.setup(i)
-		cart.bag_landed.connect(_on_bag_landed)
+func _clear_bags() -> void:
+	for p in porters:
+		p.release()
+	for node in get_tree().get_nodes_in_group("bags"):
+		node.remove_from_group("bags")
+		node.queue_free()
 
 
-func _on_bag_landed(bag: Bag, cart: SortCart) -> void:
-	if not game.is_running():
+func _on_bag_landed(bag: Bag, c: UldContainer) -> void:
+	if state.phase != BusinessState.Phase.WORKDAY:
 		return
-	var code := Destinations.code(bag.destination)
-	if cart.destination == Destinations.UNCLAIMED:
+	var by_staff: bool = bag.get_meta("by_staff", false)
+	if c.destination == Destinations.UNCLAIMED:
 		bag.mark_lost()
-		game.register_strike("A %s bag went unclaimed!" % code)
-	elif cart.destination == bag.destination:
+		state.bag_unclaimed()
+	elif c.destination == bag.destination:
 		bag.mark_sorted()
-		game.register_sorted(code)
+		if bag.is_damaged:
+			state.today["sorted"] += 1
+		else:
+			state.bag_sorted(bag.kind, by_staff)
 	else:
-		bag.bite(_nearest_player_position(bag.global_position))
-		game.register_strike("Wrong cart! That %s bag is furious!" % code)
-
-
-func _nearest_player_position(from: Vector3) -> Vector3:
-	var best := from + Vector3(0, 0, -2)
-	var best_d := INF
-	for p in players:
-		var d := p.global_position.distance_to(from)
-		if d < best_d:
-			best_d = d
-			best = p.global_position
-	return best
-
-
-func _on_phase_changed(phase: GameState.Phase) -> void:
-	for p in players:
-		p.controls_enabled = phase == GameState.Phase.SHIFT
-		if phase != GameState.Phase.SHIFT:
-			p.release()
+		bag.remove_meta("by_staff")
+		bag.remove_meta("claimed")
+		bag.reject(Vector3(c.global_position.x, 0, AISLE_Z))
+		state.bag_wrong(Destinations.code(bag.destination))

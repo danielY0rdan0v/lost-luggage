@@ -1,72 +1,92 @@
 class_name Conveyor
 extends StaticBody3D
-## A baggage belt. `constant_linear_velocity` makes the physics engine carry
-## anything resting on it; the stripes are just there so you can see it move.
+## A baggage belt along its local +X. `constant_linear_velocity` makes physics
+## carry whatever rests on it; the slats scroll so you can see it move.
 
-var length := 18.0
-var width := 1.6
-var height := 0.8
-var speed := 1.8
+const HEIGHT := 0.5
+const WIDTH := 1.1
 
-var _stripes: Array[MeshInstance3D] = []
+var length := 14.0
+var speed := 1.2
+var running := true
+
+var _slats: Array[MeshInstance3D] = []
+var _slat_root: Node3D
 
 
-func setup(p_length: float, p_width: float, p_height: float, p_speed: float) -> void:
+func setup(p_length: float, p_speed: float) -> void:
 	length = p_length
-	width = p_width
-	height = p_height
 	speed = p_speed
-	constant_linear_velocity = Vector3(speed, 0.0, 0.0)
 	var pm := PhysicsMaterial.new()
 	pm.friction = 1.0
 	physics_material_override = pm
 
-	var frame_mat := _mat(Color(0.25, 0.27, 0.3), 0.4)
-	frame_mat.metallic = 0.6
-	var belt_mat := _mat(Color(0.06, 0.06, 0.07), 0.9)
-	var stripe_mat := _mat(Color(0.35, 0.35, 0.33), 0.8)
-	var rail_mat := _mat(Color(0.75, 0.6, 0.1), 0.5)
-
-	_solid(Vector3(length, height, width), Vector3(0, height / 2, 0), frame_mat)
-	_visual_box(Vector3(length, 0.02, width * 0.94), Vector3(0, height + 0.01, 0), belt_mat)
-	for side in [-1.0, 1.0]:
-		_solid(Vector3(length, 0.14, 0.08), Vector3(0, height + 0.07, side * (width / 2 + 0.04)), rail_mat)
-	var n := int(length / 0.9)
+	var steel := MatKit.pbr(Color(0.72, 0.74, 0.76), 0.32, 1.0, 0.05, 0.4, 4.0)
+	var rubber := MatKit.pbr(Color(0.05, 0.05, 0.055), 0.75, 0.0, 0.2, 0.6, 8.0)
+	var black := MatKit.pbr(Color(0.03, 0.03, 0.035), 0.55)
+	_solid(Vector3(length, HEIGHT, WIDTH + 0.2), Vector3(0, HEIGHT / 2, 0))
+	MeshKit.add(self, MeshKit.box(Vector3(length, HEIGHT - 0.05, WIDTH + 0.2)), steel, Vector3(0, (HEIGHT - 0.05) / 2, 0))
+	MeshKit.add(self, MeshKit.box(Vector3(length, 0.08, WIDTH + 0.22)), black, Vector3(0, 0.04, 0))
+	_slat_root = Node3D.new()
+	add_child(_slat_root)
+	var n := int(length / 0.26)
 	for i in n:
-		var s := _visual_box(Vector3(0.1, 0.025, width * 0.9), Vector3(-length / 2 + i * length / n, height + 0.015, 0), stripe_mat)
-		_stripes.append(s)
+		_slats.append(MeshKit.add(_slat_root, MeshKit.box(Vector3(0.245, 0.025, WIDTH)), rubber, Vector3(-length / 2 + 0.13 + i * 0.26, HEIGHT - 0.03, 0)))
+	for side in [-1.0, 1.0]:
+		var p := Vector3(0, HEIGHT + 0.02, side * (WIDTH / 2 + 0.07))
+		MeshKit.add(self, MeshKit.rounded_box(Vector3(length, 0.1, 0.1), 0.045, 3), black, p)
+		_solid(Vector3(length, 0.1, 0.1), p)
+	# Shroud and rubber flaps where bags come in from airside.
+	var shroud_mat := MatKit.pbr(Color(0.45, 0.47, 0.5), 0.45, 0.8, 0.05, 0.3, 2.0)
+	var shroud_pos := Vector3(-length / 2 - 0.4, 0.75, 0)
+	MeshKit.add(self, MeshKit.box(Vector3(1.4, 1.5, WIDTH + 0.5)), shroud_mat, shroud_pos)
+	_solid(Vector3(1.4, 1.5, WIDTH + 0.5), shroud_pos)
+	MeshKit.add(self, MeshKit.box(Vector3(0.05, 0.2, WIDTH + 0.5)), Hall.hazard_mat(), Vector3(-length / 2 + 0.31, 1.42, 0))
+	var flap := MatKit.pbr(Color(0.02, 0.02, 0.02), 0.5)
+	for i in 9:
+		MeshKit.add(self, MeshKit.box(Vector3(0.01, 0.75, 0.115)), flap, Vector3(-length / 2 + 0.3, 0.92, -WIDTH / 2 + 0.06 + i * 0.125), Vector3(0, 0, randf_range(-5, 5)))
+	_update_velocity()
+
+
+## Where new bags appear, in global space.
+func spawn_point() -> Vector3:
+	return to_global(Vector3(-length / 2 + 0.6, HEIGHT, 0))
+
+
+## Global position a worker stands at to pick from the belt near `x_local`.
+func pickup_stand(global_near: Vector3) -> Vector3:
+	var local := to_local(global_near)
+	local.x = clampf(local.x, -length / 2 + 1.0, length / 2 - 0.5)
+	return to_global(Vector3(local.x, 0, WIDTH / 2 + 0.75))
+
+
+func set_running(on: bool) -> void:
+	running = on
+	_update_velocity()
+
+
+func _update_velocity() -> void:
+	if is_inside_tree():
+		constant_linear_velocity = global_basis.x * (speed if running else 0.0)
+
+
+func _ready() -> void:
+	_update_velocity()
 
 
 func _process(delta: float) -> void:
-	for s in _stripes:
+	if not running:
+		return
+	for s in _slats:
 		s.position.x += speed * delta
 		if s.position.x > length / 2:
 			s.position.x -= length
 
 
-func _solid(box_size: Vector3, pos: Vector3, mat: Material) -> void:
+func _solid(size: Vector3, pos: Vector3) -> void:
 	var cs := CollisionShape3D.new()
 	var bs := BoxShape3D.new()
-	bs.size = box_size
+	bs.size = size
 	cs.shape = bs
 	cs.position = pos
 	add_child(cs)
-	_visual_box(box_size, pos, mat)
-
-
-func _visual_box(box_size: Vector3, pos: Vector3, mat: Material) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = box_size
-	mi.mesh = bm
-	mi.material_override = mat
-	mi.position = pos
-	add_child(mi)
-	return mi
-
-
-static func _mat(c: Color, rough: float) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = c
-	m.roughness = rough
-	return m

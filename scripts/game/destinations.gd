@@ -1,14 +1,15 @@
 class_name Destinations
 extends RefCounted
-## The airports bags can be tagged for. Index into LIST is the "destination id".
+## Airports bags can be tagged for. Index into LIST is the "destination id".
+## The first BASE_COUNT are open from day one; the rest are unlocked by expanding.
 
 const LIST: Array[Dictionary] = [
-	{"code": "LHR", "city": "London", "color": Color(0.9, 0.22, 0.2)},
-	{"code": "JFK", "city": "New York", "color": Color(0.2, 0.45, 0.95)},
-	{"code": "NRT", "city": "Tokyo", "color": Color(0.98, 0.8, 0.15)},
+	{"code": "LHR", "city": "London", "flight": "LH 903", "color": Color(0.85, 0.15, 0.12)},
+	{"code": "JFK", "city": "New York", "flight": "UA 61", "color": Color(0.15, 0.4, 0.9)},
+	{"code": "NRT", "city": "Tokyo", "flight": "NH 204", "color": Color(0.95, 0.75, 0.1)},
+	{"code": "CDG", "city": "Paris", "flight": "AF 1381", "color": Color(0.55, 0.25, 0.75)},
 ]
-
-## Destination id used by the "unclaimed" bin at the end of the belt.
+const BASE_COUNT := 3
 const UNCLAIMED := -1
 
 
@@ -17,18 +18,16 @@ static func count() -> int:
 
 
 static func code(id: int) -> String:
-	if id < 0 or id >= LIST.size():
-		return "???"
-	return LIST[id]["code"]
+	return "???" if id < 0 or id >= LIST.size() else String(LIST[id]["code"])
 
 
 static func city(id: int) -> String:
-	if id < 0 or id >= LIST.size():
-		return "Unclaimed"
-	return LIST[id]["city"]
+	return "Unclaimed" if id < 0 or id >= LIST.size() else String(LIST[id]["city"])
+
+
+static func flight(id: int) -> String:
+	return "" if id < 0 or id >= LIST.size() else String(LIST[id]["flight"])
 
 
 static func color(id: int) -> Color:
-	if id < 0 or id >= LIST.size():
-		return Color(0.55, 0.55, 0.6)
-	return LIST[id]["color"]
+	return Color(0.55, 0.56, 0.58) if id < 0 or id >= LIST.size() else LIST[id]["color"]

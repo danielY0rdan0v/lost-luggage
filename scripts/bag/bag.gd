@@ -1,113 +1,90 @@
 class_name Bag
 extends RigidBody3D
-## A piece of luggage. Physics does most of the work; this script only tracks
-## who is holding it, its destination tag, and its "bite back" tantrum.
+## A piece of luggage: physics body, destination tag and kind.
+## Kinds: "suitcase", "duffel", "carton" (fragile: don't throw it).
 
-signal bit_player(player: Node3D)
+signal damaged(bag: Bag)
 
 enum State { LOOSE, SORTED, LOST }
 
-const BODY_COLORS: Array[Color] = [
-	Color(0.36, 0.22, 0.12), Color(0.18, 0.2, 0.23), Color(0.2, 0.3, 0.2),
-	Color(0.42, 0.12, 0.14), Color(0.13, 0.16, 0.32), Color(0.55, 0.5, 0.42),
-	Color(0.3, 0.3, 0.3), Color(0.5, 0.35, 0.45),
-]
+const KINDS := ["suitcase", "suitcase", "suitcase", "duffel", "duffel", "carton"]
+const BREAK_SPEED := 5.0
 
 var destination := 0
+var kind := "suitcase"
 var state: State = State.LOOSE
-## The Player currently carrying this bag, or null.
 var holder: Node3D = null
 var size := Vector3.ONE
+var is_damaged := false
 
 var _visual: Node3D
-var _tag_label: Label3D
-var _body_mat: StandardMaterial3D
 var _judge_cooldown := 0.0
-var _angry_time := 0.0
+var _prev_speed := 0.0
 
 
-func setup(dest: int, rng: RandomNumberGenerator) -> void:
+func setup(dest: int, p_kind: String, rng: RandomNumberGenerator) -> void:
 	destination = dest
-	size = Vector3(rng.randf_range(0.6, 1.0), rng.randf_range(0.35, 0.6), rng.randf_range(0.4, 0.6))
-	mass = size.x * size.y * size.z * 60.0 # roughly 5 to 22 kg
+	kind = p_kind
 	add_to_group("bags")
+	collision_layer = Layers.BAGS
+	collision_mask = Layers.WORLD | Layers.BAGS | Layers.PLAYER
 	contact_monitor = true
 	max_contacts_reported = 4
 	continuous_cd = true
 	angular_damp = 1.0
 	var pm := PhysicsMaterial.new()
-	pm.friction = 0.9
-	pm.bounce = 0.15
+	pm.friction = 0.85
+	pm.bounce = 0.1
 	physics_material_override = pm
 	body_entered.connect(_on_body_entered)
 
+	_visual = Node3D.new()
+	add_child(_visual)
+	var tag_color := Destinations.color(dest)
+	var code := Destinations.code(dest)
+	match kind:
+		"duffel":
+			var length := rng.randf_range(0.6, 0.75)
+			size = LuggageArt.duffel(_visual, length, 0.17, LuggageArt.FABRIC_COLORS[rng.randi() % LuggageArt.FABRIC_COLORS.size()], tag_color, code)
+			mass = rng.randf_range(6.0, 11.0)
+		"carton":
+			size = LuggageArt.carton(_visual, Vector3(rng.randf_range(0.42, 0.55), rng.randf_range(0.3, 0.4), rng.randf_range(0.35, 0.45)), tag_color, code)
+			mass = rng.randf_range(4.0, 8.0)
+		_:
+			var s := Vector3(rng.randf_range(0.55, 0.75), rng.randf_range(0.24, 0.3), rng.randf_range(0.38, 0.48))
+			size = LuggageArt.suitcase(_visual, s, LuggageArt.SHELL_COLORS[rng.randi() % LuggageArt.SHELL_COLORS.size()], tag_color, code)
+			mass = rng.randf_range(9.0, 20.0)
 	var shape := CollisionShape3D.new()
 	var box := BoxShape3D.new()
 	box.size = size
 	shape.shape = box
 	add_child(shape)
 
-	_visual = Node3D.new()
-	add_child(_visual)
-	_body_mat = _mat(BODY_COLORS[rng.randi() % BODY_COLORS.size()])
-	_box(_visual, size, Vector3.ZERO, _body_mat)
-	# Handle on top.
-	var dark := _mat(Color(0.08, 0.08, 0.09))
-	_box(_visual, Vector3(size.x * 0.45, 0.07, 0.08), Vector3(0, size.y / 2 + 0.09, 0), dark)
-	_box(_visual, Vector3(0.06, 0.1, 0.06), Vector3(-size.x * 0.2, size.y / 2 + 0.04, 0), dark)
-	_box(_visual, Vector3(0.06, 0.1, 0.06), Vector3(size.x * 0.2, size.y / 2 + 0.04, 0), dark)
-	# Colored destination tags on both faces and a strap around the middle.
-	var tag_mat := _mat(Destinations.color(dest))
-	tag_mat.emission_enabled = true
-	tag_mat.emission = Destinations.color(dest)
-	tag_mat.emission_energy_multiplier = 0.35
-	_box(_visual, Vector3(0.22, size.y * 0.7, 0.02), Vector3(size.x * 0.28, 0, size.z / 2 + 0.011), tag_mat)
-	_box(_visual, Vector3(0.22, size.y * 0.7, 0.02), Vector3(-size.x * 0.28, 0, -size.z / 2 - 0.011), tag_mat)
-	_box(_visual, Vector3(0.1, size.y + 0.02, size.z + 0.02), Vector3(-size.x * 0.05, 0, 0), tag_mat)
 
-	# Floating destination code, kept upright above the bag.
-	_tag_label = Label3D.new()
-	_tag_label.text = Destinations.code(dest)
-	_tag_label.top_level = true
-	_tag_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	_tag_label.no_depth_test = true
-	_tag_label.font_size = 56
-	_tag_label.outline_size = 14
-	_tag_label.pixel_size = 0.006
-	_tag_label.modulate = Destinations.color(dest).lightened(0.25)
-	_tag_label.outline_modulate = Color(0, 0, 0, 0.9)
-	add_child(_tag_label)
-
-
-func _process(delta: float) -> void:
-	if _tag_label:
-		_tag_label.global_position = global_position + Vector3.UP * (size.y * 0.5 + 0.55)
-	if _angry_time > 0.0:
-		_angry_time -= delta
-		var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.03)
-		_body_mat.emission_energy_multiplier = 1.5 * pulse
-		_visual.position = Vector3(randf_range(-0.03, 0.03), 0, randf_range(-0.03, 0.03))
-		if _angry_time <= 0.0:
-			_calm_down()
+func describe(close: bool) -> String:
+	var what := {"suitcase": "Suitcase", "duffel": "Duffel bag", "carton": "Box · Fragile"}.get(kind, "Bag") as String
+	if is_damaged:
+		what += " · DAMAGED"
+	if not close:
+		return "%s  ·  tag too far to read" % what
+	return "%s  %s  ·  %s" % [Destinations.code(destination), Destinations.city(destination), what]
 
 
 func _physics_process(delta: float) -> void:
 	if _judge_cooldown > 0.0:
 		_judge_cooldown -= delta
+	_prev_speed = linear_velocity.length()
+	if holder and freeze and holder.has_method("carry_transform"):
+		global_transform = holder.carry_transform()
 
 
-## True when a cart or bin may decide what happens to this bag.
 func can_be_judged() -> bool:
 	return state == State.LOOSE and holder == null and _judge_cooldown <= 0.0
 
 
-func is_angry() -> bool:
-	return _angry_time > 0.0
-
-
 func on_grabbed(by: Node3D) -> void:
 	holder = by
-	angular_damp = 6.0
+	angular_damp = 8.0
 
 
 func on_released() -> void:
@@ -115,27 +92,34 @@ func on_released() -> void:
 	angular_damp = 1.0
 
 
-## Wrong cart: the bag leaps out at `target` and knocks over whoever it hits.
-func bite(target: Vector3) -> void:
+## Carried rigidly by a worker (no physics while carried).
+func attach_to(by: Node3D) -> void:
+	holder = by
+	freeze = true
+	collision_layer = 0
+
+
+func detach() -> void:
+	holder = null
+	collision_layer = Layers.BAGS
+	freeze = false
+
+
+## Wrong container: the bag gets pulled back out into the aisle.
+func reject(toward: Vector3) -> void:
 	_judge_cooldown = 1.5
-	_angry_time = 2.5
-	_body_mat.emission_enabled = true
-	_body_mat.emission = Color(1.0, 0.1, 0.05)
-	var flat := target - global_position
-	flat.y = 0.0
-	var dist := flat.length()
-	var dir := flat.normalized() if dist > 0.01 else Vector3.FORWARD
-	var horizontal := clampf(dist / 1.1, 2.5, 8.0)
-	linear_velocity = dir * horizontal + Vector3.UP * 5.5
-	angular_velocity = Vector3(randf_range(-6, 6), randf_range(-6, 6), randf_range(-6, 6))
+	var dir := toward - global_position
+	dir.y = 0
+	dir = dir.normalized() if dir.length() > 0.01 else Vector3.BACK
+	linear_velocity = dir * 3.5 + Vector3.UP * 3.0
 
 
 func mark_sorted() -> void:
-	_vanish(State.SORTED, Vector3.UP * 1.5)
+	_vanish(State.SORTED, Vector3.DOWN * 0.3)
 
 
 func mark_lost() -> void:
-	_vanish(State.LOST, Vector3.DOWN * 0.5)
+	_vanish(State.LOST, Vector3.DOWN * 0.3)
 
 
 func _vanish(new_state: State, drift: Vector3) -> void:
@@ -144,48 +128,18 @@ func _vanish(new_state: State, drift: Vector3) -> void:
 	state = new_state
 	if holder and holder.has_method("release"):
 		holder.release()
-	_calm_down()
+	holder = null
 	freeze = true
 	collision_layer = 0
 	collision_mask = 0
 	var t := create_tween().set_parallel(true)
-	t.tween_property(_visual, "scale", Vector3.ONE * 0.05, 0.45).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
-	t.tween_property(self, "global_position", global_position + drift, 0.45)
-	t.tween_property(_tag_label, "modulate:a", 0.0, 0.35)
+	t.tween_interval(0.6)
+	t.chain().tween_property(_visual, "scale", Vector3.ONE * 0.05, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
+	t.tween_property(self, "global_position", global_position + drift, 0.35)
 	t.chain().tween_callback(queue_free)
 
 
-func _calm_down() -> void:
-	_angry_time = 0.0
-	if _body_mat:
-		_body_mat.emission_enabled = false
-	if _visual:
-		_visual.position = Vector3.ZERO
-
-
-func _on_body_entered(body: Node) -> void:
-	if _angry_time <= 0.0 or not body.has_method("knock_back"):
-		return
-	var push := (body as Node3D).global_position - global_position
-	push.y = 0.0
-	body.knock_back(push)
-	bit_player.emit(body)
-	_calm_down()
-
-
-static func _mat(c: Color) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = c
-	m.roughness = 0.75
-	return m
-
-
-static func _box(parent: Node3D, box_size: Vector3, pos: Vector3, mat: Material) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = box_size
-	mi.mesh = bm
-	mi.material_override = mat
-	mi.position = pos
-	parent.add_child(mi)
-	return mi
+func _on_body_entered(_body: Node) -> void:
+	if kind == "carton" and not is_damaged and state == State.LOOSE and _prev_speed > BREAK_SPEED:
+		is_damaged = true
+		damaged.emit(self)
