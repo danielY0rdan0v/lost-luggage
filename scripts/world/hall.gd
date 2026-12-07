@@ -6,6 +6,9 @@ extends RefCounted
 const HALF_X := 13.0
 const HALF_Z := 9.0
 const HEIGHT := 6.6
+## Staff door in the front wall, from x to y.
+const DOOR_X := Vector2(7.0, 8.6)
+const DOOR_H := 2.4
 
 static var _hazard: StandardMaterial3D
 
@@ -79,9 +82,14 @@ static func _shell(root: Node3D) -> void:
 	var panel := MatKit.grimy(Color(0.28, 0.33, 0.4), 0.5, 0.1, 0.15, 0.1, 0.4)
 	var seam := MatKit.pbr(Color(0.15, 0.17, 0.2), 0.5, 0.6)
 	# Four walls: concrete block below, metal panels above.
+	# The front wall (+Z) has a staff door through to the arrivals hall.
+	var dl := DOOR_X.x + HALF_X
+	var dr := HALF_X - DOOR_X.y
+	var dw := DOOR_X.y - DOOR_X.x
 	var walls := [
 		[Vector3(HALF_X * 2, 0, 0.3), Vector3(0, 0, -HALF_Z)],
-		[Vector3(HALF_X * 2, 0, 0.3), Vector3(0, 0, HALF_Z)],
+		[Vector3(dl, 0, 0.3), Vector3(-HALF_X + dl / 2, 0, HALF_Z)],
+		[Vector3(dr, 0, 0.3), Vector3(HALF_X - dr / 2, 0, HALF_Z)],
 		[Vector3(0.3, 0, HALF_Z * 2), Vector3(-HALF_X, 0, 0)],
 		[Vector3(0.3, 0, HALF_Z * 2), Vector3(HALF_X, 0, 0)],
 	]
@@ -90,9 +98,12 @@ static func _shell(root: Node3D) -> void:
 		var p: Vector3 = wdef[1]
 		_solid(root, Vector3(s.x, 1.6, s.z), p + Vector3(0, 0.8, 0), block)
 		_solid(root, Vector3(s.x, HEIGHT - 1.6, s.z), p + Vector3(0, 1.6 + (HEIGHT - 1.6) / 2, 0), panel)
+	_solid(root, Vector3(dw, HEIGHT - DOOR_H, 0.3), Vector3((DOOR_X.x + DOOR_X.y) / 2, DOOR_H + (HEIGHT - DOOR_H) / 2, HALF_Z), panel)
 	for i in 18:
 		MeshKit.add(root, MeshKit.box(Vector3(0.06, 5.0, 0.06)), seam, Vector3(-12.5 + i * 1.5, 4.1, -HALF_Z + 0.18))
-		MeshKit.add(root, MeshKit.box(Vector3(0.06, 5.0, 0.06)), seam, Vector3(-12.5 + i * 1.5, 4.1, HALF_Z - 0.18))
+		var sx := -12.5 + i * 1.5
+		if sx < DOOR_X.x - 0.1 or sx > DOOR_X.y + 0.1:
+			MeshKit.add(root, MeshKit.box(Vector3(0.06, 5.0, 0.06)), seam, Vector3(sx, 4.1, HALF_Z - 0.18))
 	for i in 12:
 		MeshKit.add(root, MeshKit.box(Vector3(0.06, 5.0, 0.06)), seam, Vector3(-HALF_X + 0.18, 4.1, -8.0 + i * 1.5))
 		MeshKit.add(root, MeshKit.box(Vector3(0.06, 5.0, 0.06)), seam, Vector3(HALF_X - 0.18, 4.1, -8.0 + i * 1.5))
@@ -141,9 +152,8 @@ static func _ceiling(root: Node3D) -> void:
 
 static func _dressing(root: Node3D) -> void:
 	var paint := MatKit.pbr(Color(0.85, 0.65, 0.05), 0.6)
-	for z in [-0.9, 3.0]:
-		MeshKit.add(root, MeshKit.box(Vector3(20, 0.004, 0.12)), paint, Vector3(-1, 0.002, z))
-	MeshKit.add(root, MeshKit.box(Vector3(14, 0.004, 0.35)), hazard_mat(), Vector3(-2, 0.003, -1.55))
+	MeshKit.add(root, MeshKit.box(Vector3(22, 0.004, 0.12)), paint, Vector3(0, 0.002, -0.9))
+	MeshKit.add(root, MeshKit.box(Vector3(13.6, 0.004, 0.35)), hazard_mat(), Vector3(-5.95, 0.003, -1.55))
 	_sign(root, Vector3(-4.5, 3.0, -HALF_Z + 0.2), Vector2(4.2, 0.6), Color(0.05, 0.22, 0.5), "BAGGAGE MAKE-UP  ·  AREA B", 72, 0.0)
 	_sign(root, Vector3(-HALF_X + 0.2, 2.4, 6.5), Vector2(1.8, 0.5), Color(0.75, 0.08, 0.05), "STAFF ONLY", 64, 90.0)
 	_sign(root, Vector3(HALF_X - 0.2, 2.4, 1.5), Vector2(1.8, 0.5), Color(0.08, 0.45, 0.2), "OFFICE", 64, -90.0)

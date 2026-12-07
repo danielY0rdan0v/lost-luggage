@@ -1,8 +1,8 @@
 class_name Porter
 extends CharacterBody3D
-## A hired porter. Walks to a belt, takes the bag nearest its exit, carries it
-## to the container for its flight and drops it in. Now and then reads a tag
-## wrong. Walks through the aisle so it doesn't trip over the containers.
+## A hired porter. Walks to an incoming belt, takes the bag nearest its end,
+## carries it to the outgoing belt for its flight and puts it on. Now and then
+## reads a tag wrong. Walks through the aisle so it doesn't trip over belts.
 
 enum Task { IDLE, TO_BELT, TO_CONTAINER }
 
@@ -13,18 +13,20 @@ const MISTAKE_CHANCE := 0.07
 var task: Task = Task.IDLE
 var carrying: Bag = null
 var working := false
-## Set by the game: where the aisle runs, the belts and the containers.
+## Set by the game: where the aisle runs, the incoming belts and the
+## outgoing belts (anything with destination, load_stand() and drop_point()).
 var aisle_z := -0.4
 var belts: Array[Conveyor] = []
-var containers: Array[UldContainer] = []
+var targets: Array = []
 
 var _target: Bag = null
-var _target_container: UldContainer = null
+var _target_out: Node3D = null
 var _path: Array[Vector3] = []
 var _wait := 0.0
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 var _rng := RandomNumberGenerator.new()
 var _body: Node3D
+var _walk_phase := 0.0
 
 
 func _ready() -> void:
@@ -89,8 +91,9 @@ func _think() -> void:
 				carrying = _target
 				_target.attach_to(self)
 				_target = null
-				_target_container = _choose_container(carrying)
-				_set_path(_target_container.load_stand())
+				_target_out = _choose_target(carrying)
+				_set_path(_target_out.load_stand())
+				HumanArt.set_carry(_body, true)
 				task = Task.TO_CONTAINER
 				_wait = 0.35
 		Task.TO_CONTAINER:
@@ -101,8 +104,9 @@ func _think() -> void:
 				var bag := carrying
 				carrying = null
 				bag.detach()
-				bag.global_position = _target_container.drop_point()
+				bag.global_position = _target_out.drop_point()
 				bag.linear_velocity = Vector3.ZERO
+				HumanArt.set_carry(_body, false)
 				bag.set_meta("by_staff", true)
 				_wait = 0.4
 				task = Task.IDLE
@@ -173,14 +177,13 @@ func _belt_of(b: Bag) -> Conveyor:
 	return null
 
 
-func _choose_container(b: Bag) -> UldContainer:
-	var wanted: UldContainer = null
-	for c in containers:
-		if c.destination == b.destination:
-			wanted = c
+func _choose_target(b: Bag) -> Node3D:
+	var wanted: Node3D = null
+	for t in targets:
+		if t.destination == b.destination:
+			wanted = t
 	if wanted == null or _rng.randf() < MISTAKE_CHANCE:
-		var real := containers.filter(func(c: UldContainer) -> bool: return c.destination >= 0)
-		return real[_rng.randi() % real.size()]
+		return targets[_rng.randi() % targets.size()]
 	return wanted
 
 
@@ -195,6 +198,7 @@ func _reset() -> void:
 		_target.remove_meta("claimed")
 	_target = null
 	release()
+	HumanArt.set_carry(_body, false)
 	_path.clear()
 	task = Task.IDLE
 
@@ -204,29 +208,12 @@ func _flat_dist(p: Vector3) -> float:
 
 
 func _build_visual() -> void:
-	_body = Node3D.new()
-	add_child(_body)
-	var vest := MatKit.pbr(Color(0.95, 0.45, 0.05), 0.7, 0.0, 0.3, 0.4, 6.0)
-	var pants := MatKit.pbr(Color(0.12, 0.14, 0.2), 0.85, 0.0, 0.3, 0.4, 6.0)
-	var skin := MatKit.pbr(Color(0.78, 0.6, 0.48).lerp(Color(0.35, 0.22, 0.15), _rng.randf()), 0.6)
-	var reflect := MatKit.pbr(Color(0.8, 0.8, 0.8), 0.25, 0.6)
-	var dark := MatKit.pbr(Color(0.08, 0.08, 0.09), 0.6)
-	for x in [-0.11, 0.11]:
-		var leg := CapsuleMesh.new()
-		leg.radius = 0.09
-		leg.height = 0.85
-		MeshKit.add(_body, leg, pants, Vector3(x, 0.45, 0))
-	MeshKit.add(_body, MeshKit.rounded_box(Vector3(0.44, 0.62, 0.26), 0.1, 3), vest, Vector3(0, 1.15, 0))
-	MeshKit.add(_body, MeshKit.box(Vector3(0.45, 0.05, 0.27)), reflect, Vector3(0, 1.05, 0))
-	MeshKit.add(_body, MeshKit.box(Vector3(0.45, 0.05, 0.27)), reflect, Vector3(0, 1.25, 0))
-	for x in [-0.28, 0.28]:
-		var arm := CapsuleMesh.new()
-		arm.radius = 0.065
-		arm.height = 0.6
-		MeshKit.add(_body, arm, vest, Vector3(x, 1.12, -0.12), Vector3(-50, 0, 0))
-	var head := SphereMesh.new()
-	head.radius = 0.12
-	head.height = 0.26
-	MeshKit.add(_body, head, skin, Vector3(0, 1.6, 0))
-	MeshKit.add(_body, MeshKit.cylinder(0.125, 0.08, 20), dark, Vector3(0, 1.7, 0))
-	MeshKit.add(_body, MeshKit.box(Vector3(0.2, 0.02, 0.12)), dark, Vector3(0, 1.68, -0.14))
+	var o := HumanArt.random_options(_rng, "worker")
+	_body = HumanArt.build(self, o)
+
+
+func _process(delta: float) -> void:
+	var speed := Vector2(velocity.x, velocity.z).length()
+	_walk_phase += speed * delta * 4.2
+	if _body:
+		HumanArt.animate_walk(_body, _walk_phase, clampf(speed / SPEED, 0.0, 1.0), carrying == null)

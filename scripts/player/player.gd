@@ -204,8 +204,9 @@ func _update_look_text() -> void:
 					if dist <= REACH and b.holder == null:
 						text += "\n[E] Pick up"
 			elif c is UldContainer and dist <= 6.0:
-				var u := c as UldContainer
-				text = "Lost bags" if u.destination < 0 else "Container  %s  %s  ·  %s" % [Destinations.code(u.destination), Destinations.city(u.destination), Destinations.flight(u.destination)]
+				text = "Lost bags: anything that rides off the end of the belt"
+			elif c is Conveyor and (c as Conveyor).has_meta("outgoing") and dist <= 6.0:
+				text = ((c as Conveyor).get_meta("outgoing") as OutgoingBelt).describe()
 			elif c is Node and (c as Node).has_method("interact_text") and dist <= REACH:
 				text = c.interact_text()
 	if text != _look_text:

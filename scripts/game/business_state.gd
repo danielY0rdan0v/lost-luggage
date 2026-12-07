@@ -40,7 +40,7 @@ func reset_new_game() -> void:
 
 
 func _reset_today() -> void:
-	today = {"sorted": 0, "income": 0, "fees": 0, "wrong": 0, "unclaimed": 0, "damaged": 0, "by_staff": 0}
+	today = {"sorted": 0, "income": 0, "fees": 0, "wrong": 0, "unclaimed": 0, "damaged": 0, "by_staff": 0, "delivered": 0}
 
 
 # ------------------------------------------------------------------ queries
@@ -160,8 +160,16 @@ func bag_wrong(code: String) -> void:
 	today["fees"] += Catalog.WRONG_CONTAINER_FEE
 	today["wrong"] += 1
 	reputation = maxf(0.0, reputation - 3.0)
-	money_popup.emit(-Catalog.WRONG_CONTAINER_FEE, "Wrong flight!")
-	toast.emit("Wrong container! That %s bag was pulled back out." % code, false)
+	money_popup.emit(-Catalog.WRONG_CONTAINER_FEE, "Wrong belt!")
+	toast.emit("Wrong belt! That bag is for %s. It got kicked back off." % code, false)
+	changed.emit()
+
+
+## A sorted bag reached its carousel in the arrivals hall.
+func bag_delivered() -> void:
+	if phase != Phase.WORKDAY:
+		return
+	today["delivered"] = int(today.get("delivered", 0)) + 1
 	changed.emit()
 
 

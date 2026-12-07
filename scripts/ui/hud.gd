@@ -94,7 +94,7 @@ func _on_money_popup(amount: int, text: String) -> void:
 
 func show_title(can_continue: bool) -> void:
 	_open_overlay("LOST LUGGAGE")
-	_text("You've taken over the night-and-day baggage contract at a small airport.\nSort bags into the right flight containers, earn money, upgrade, hire porters and grow the business.")
+	_text("You've taken over the night-and-day baggage contract at a small airport.\nPut each bag on the belt for its flight, earn money, upgrade, hire porters and grow the business.")
 	_text("WASD move  ·  Mouse look  ·  E / Left click pick up & use  ·  F / Right click throw  ·  Shift run  ·  Esc pause", 18, Color(0.75, 0.75, 0.75))
 	if can_continue:
 		_button("Continue", func() -> void: continue_pressed.emit())
@@ -152,7 +152,8 @@ func show_report(r: Dictionary, bankrupt: bool) -> void:
 	var lines := [
 		"Bags sorted:  %d   (by porters: %d)" % [r["sorted"], r["by_staff"]],
 		"Income:  %s" % _money_str(r["income"]),
-		"Fees (wrong flights %d, damaged %d):  -%s" % [r["wrong"], r["damaged"], _money_str(r["fees"])],
+		"Bags reunited with passengers in arrivals:  %d" % int(r.get("delivered", 0)),
+		"Fees (wrong belts %d, damaged %d):  -%s" % [r["wrong"], r["damaged"], _money_str(r["fees"])],
 		"Bags that missed their flight:  %d" % r["unclaimed"],
 		"Rent:  -%s" % _money_str(r["rent"]),
 		"Wages:  -%s" % _money_str(r["wages"]),

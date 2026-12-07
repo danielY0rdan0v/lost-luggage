@@ -16,10 +16,13 @@ var state: State = State.LOOSE
 var holder: Node3D = null
 var size := Vector3.ONE
 var is_damaged := false
+## True while the bag is sliding through a wall portal.
+var leaving := false
 
 var _visual: Node3D
 var _judge_cooldown := 0.0
 var _prev_speed := 0.0
+var _sorted_age := 0.0
 
 
 func setup(dest: int, p_kind: String, rng: RandomNumberGenerator) -> void:
@@ -74,6 +77,11 @@ func _physics_process(delta: float) -> void:
 	if _judge_cooldown > 0.0:
 		_judge_cooldown -= delta
 	_prev_speed = linear_velocity.length()
+	if state == State.SORTED and not leaving:
+		# Knocked off its belt after being sorted: tidy it away.
+		_sorted_age += delta
+		if _sorted_age > 25.0:
+			_vanish(State.LOST, Vector3.DOWN * 0.3, true)
 	if holder and freeze and holder.has_method("carry_transform"):
 		global_transform = holder.carry_transform()
 
@@ -114,16 +122,45 @@ func reject(toward: Vector3) -> void:
 	linear_velocity = dir * 3.5 + Vector3.UP * 3.0
 
 
+## Accepted by an outgoing belt: it keeps riding but nobody can pick it up.
 func mark_sorted() -> void:
-	_vanish(State.SORTED, Vector3.DOWN * 0.3)
+	if state != State.LOOSE:
+		return
+	state = State.SORTED
+	if holder and holder.has_method("release"):
+		holder.release()
+	holder = null
+
+
+## Slide through the wall flaps along `dir`, then call `done` and disappear.
+func ride_out(dir: Vector3, done: Callable) -> void:
+	if leaving:
+		return
+	leaving = true
+	freeze = true
+	collision_layer = 0
+	collision_mask = 0
+	var t := create_tween()
+	t.tween_property(self, "global_position", global_position + dir * 1.4, 1.4 / 1.2)
+	t.tween_callback(done)
+	t.tween_callback(queue_free)
+
+
+## Hands the bag's look to someone else (the arrivals carousel).
+func take_visual() -> Node3D:
+	var v := _visual
+	remove_child(v)
+	_visual = Node3D.new()
+	add_child(_visual)
+	return v
 
 
 func mark_lost() -> void:
 	_vanish(State.LOST, Vector3.DOWN * 0.3)
 
 
-func _vanish(new_state: State, drift: Vector3) -> void:
-	if state != State.LOOSE:
+func _vanish(new_state: State, drift: Vector3, force := false) -> void:
+	if state != State.LOOSE and not force:
 		return
 	state = new_state
 	if holder and holder.has_method("release"):

@@ -8,7 +8,7 @@ const PORTER_HIRE_FEE := 100
 const PORTER_WAGE := 45
 const PORTER_CAP := 2
 const PORTER_CAP_EXPANDED := 4
-const WRONG_CONTAINER_FEE := 10
+const WRONG_CONTAINER_FEE := 10 # dropping a bag on the wrong flight belt
 const DAMAGED_FEE := 15
 
 ## Pay per bag kind.
@@ -26,7 +26,7 @@ const UPGRADES: Array[Dictionary] = [
 	{"id": "marketing", "name": "Airline contracts", "price": 450,
 		"desc": "Each sorted bag pays 25% more."},
 	{"id": "expansion", "name": "Terminal expansion", "price": 1200,
-		"desc": "Adds a second belt, the Paris (CDG) route and room for 4 porters."},
+		"desc": "Adds a second incoming belt, the Paris (CDG) belt and carousel, and room for 4 porters."},
 ]
 
 

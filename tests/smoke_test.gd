@@ -45,38 +45,65 @@ func _run() -> void:
 	await _frames(15)
 	_check(p.held == bag, "player picks up the bag they look at")
 
-	# 3. Walk to the London container and drop it in.
-	var c0: UldContainer = main.containers[1]
-	var stand := c0.load_stand()
+	# 3. Walk to the London belt and put it on.
+	var ob: OutgoingBelt = main.outgoing[0]
+	_check(ob.destination == 0, "first outgoing belt is London")
+	var stand := ob.load_stand()
 	await _walk_to(p, stand)
-	# Turn around slowly to face the container (+z) without flinging the bag.
+	# Turn around slowly to face the belt (+z) without flinging the bag.
 	for i in 45:
 		p.input.look = Vector2(PI / 45.0, -0.2 / 45.0)
 		await physics_frame
 	await _frames(30)
-	_check(p.held == bag, "still holding the bag at the container")
+	_check(p.held == bag, "still holding the bag at the belt")
 	var money_before := s.money
 	p.input.interact = true
 	await _frames(90)
-	_check(s.money == money_before + s.pay_for("suitcase"), "correct container pays (money %d -> %d)" % [money_before, s.money])
+	_check(s.money == money_before + s.pay_for("suitcase"), "correct belt pays (money %d -> %d)" % [money_before, s.money])
+	_check(bag.state == Bag.State.SORTED, "sorted bag rides on")
 
-	# 4. Wrong container charges a fee and kicks the bag out.
+	# 3b. It rides through the wall onto the London carousel in arrivals.
+	var waited := 0
+	while s.today["delivered"] < 1 and waited < 60 * 15:
+		await physics_frame
+		waited += 1
+	var car: Carousel = main.arrivals.carousels[0]
+	_check(s.today["delivered"] == 1 and car.bags.size() == 1, "bag reaches the arrivals carousel (%.1f s)" % (waited / 60.0))
+	_check(not is_instance_valid(bag), "the bag left the make-up hall")
+
+	# 4. Wrong belt charges a fee and kicks the bag off.
+	p.global_position = Vector3(6.0, 0.05, -0.2) # out of the way
 	var wrong: Bag = main.spawn_bag(1, "duffel", 0)
-	wrong.global_position = c0.drop_point()
+	wrong.global_position = ob.drop_point()
 	wrong.linear_velocity = Vector3.ZERO
 	money_before = s.money
 	await _frames(60)
-	_check(s.money == money_before - Catalog.WRONG_CONTAINER_FEE and s.today["wrong"] == 1, "wrong container costs a fee")
-	_check(wrong.state == Bag.State.LOOSE, "wrongly loaded bag stays in play")
+	_check(s.money == money_before - Catalog.WRONG_CONTAINER_FEE and s.today["wrong"] == 1, "wrong belt costs a fee")
+	_check(wrong.state == Bag.State.LOOSE, "bag on the wrong belt stays in play")
+	await _frames(60)
+	_check(wrong.global_position.z < main.OUT_Z, "wrong bag is kicked back into the aisle (z %.2f)" % wrong.global_position.z)
 
-	# 5. Bags riding off the belt end land in the lost-bag cage.
+	# 5. Bags riding off the incoming belt's end land in the lost-bag cage.
 	var lost: Bag = main.spawn_bag(2, "suitcase", 0)
-	lost.global_position = main.belts[0].to_global(Vector3(main.BELT1_LENGTH / 2 - 0.6, 0.8, 0))
+	var b0: Conveyor = main.belts[0]
+	lost.global_position = b0.to_global(Vector3(b0.length / 2 - 0.6, 0.8, 0))
 	await _frames(240)
 	_check(s.today["unclaimed"] == 1, "bag off the belt end counts as missed (%d)" % s.today["unclaimed"])
 
+	# 5b. A passenger comes for the London bag and takes it.
+	waited = 0
+	while car.bags.size() > 0 and waited < 60 * 60:
+		await physics_frame
+		waited += 1
+	var carrying := 0
+	for ps in main.get_tree().get_nodes_in_group("passengers"):
+		if (ps as Passenger).has_bag():
+			carrying += 1
+	_check(car.bags.is_empty() and carrying >= 1, "a passenger picks up the bag (%.1f s)" % (waited / 60.0))
+
 	# 6. Shop: upgrades, hiring and the expansion.
-	_check(s.buy("shoes") and p.speed_mult > 1.0, "buying running shoes speeds you up")
+	var bought := s.buy("shoes")
+	_check(bought and p.speed_mult > 1.0, "buying running shoes speeds you up (money %d)" % s.money)
 	s.money += 3000
 	_check(s.hire_porter() and main.porters.size() == 1, "hiring a porter adds one to the hall")
 	_check(s.buy("expansion"), "can buy the terminal expansion")
@@ -87,7 +114,7 @@ func _run() -> void:
 	for i in 4:
 		main.spawn_bag(i % 3, "suitcase", 0)
 		await _frames(45)
-	var waited := 0
+	waited = 0
 	while s.today["by_staff"] < 1 and waited < 60 * 40:
 		await physics_frame
 		waited += 1

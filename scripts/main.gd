@@ -3,12 +3,15 @@ extends Node3D
 ## change the world), spawns bags, routes input, and turns world events into
 ## BusinessState calls.
 
-const BELT1_CENTER := Vector3(-2.0, 0, -2.6)
-const BELT1_LENGTH := 14.0
-const BELT2_CENTER := Vector3(-11.2, 0, 2.6)
-const BELT2_LENGTH := 7.0
-const CONTAINER_Z := 1.2
-const CONTAINER_XS := [-7.2, -4.6, -2.0, 0.6]
+## Incoming belts come out of the side walls along z = BELT_Z.
+const BELT_Z := -2.6
+const BELT1_FROM_X := -Hall.HALF_X + 0.15
+const BELT1_TO_X := 1.0
+const BELT2_FROM_X := Hall.HALF_X - 0.15
+const BELT2_TO_X := 5.0
+## Outgoing belts: one per flight, from the loading end at OUT_Z to the front wall.
+const OUT_XS := [-10.0, -5.5, -1.0, 3.5]
+const OUT_Z := 0.6
 const AISLE_Z := -0.4
 const MAX_BAGS := 30
 
@@ -16,7 +19,10 @@ var state: BusinessState
 var hud: Hud
 var player: Player
 var belts: Array[Conveyor] = []
-var containers: Array[UldContainer] = []
+var outgoing: Array[OutgoingBelt] = []
+var cages: Array[UldContainer] = []
+var arrivals: ArrivalsHall
+var incoming_portals: Array[WallPortal] = []
 var porters: Array[Porter] = []
 var board: Label3D
 ## Tests set this false to drive the player themselves.
@@ -50,7 +56,7 @@ func _ready() -> void:
 
 	player = Player.new()
 	player.name = "Player"
-	player.spawn_point = Vector3(3.0, 0.05, 0.6)
+	player.spawn_point = Vector3(6.0, 0.05, -0.2)
 	player.position = player.spawn_point
 	add_child(player)
 	player.looked_at_changed.connect(func(t: String) -> void: hud.set_prompt(t))
@@ -75,14 +81,16 @@ func _ready() -> void:
 # ------------------------------------------------------------------ layout
 
 func _build_base_layout() -> void:
-	var belt := _add_belt(BELT1_CENTER, 0.0, BELT1_LENGTH)
+	var belt := _add_incoming(BELT1_FROM_X, BELT1_TO_X)
 	belt.name = "Belt1"
-	_add_container(Destinations.UNCLAIMED, Vector3(BELT1_CENTER.x + BELT1_LENGTH / 2 + 1.05, 0, BELT1_CENTER.z), -90.0)
+	arrivals = ArrivalsHall.new()
+	add_child(arrivals)
+	arrivals.build(Hall.DOOR_X)
 	for i in Destinations.BASE_COUNT:
-		_add_container(i, Vector3(CONTAINER_XS[i], 0, CONTAINER_Z), 180.0)
+		_add_outgoing(i)
 	var desk := OfficeDesk.new()
 	desk.name = "OfficeDesk"
-	desk.position = Vector3(7.5, 0, 2.2)
+	desk.position = Vector3(10.5, 0, 2.2)
 	desk.rotation_degrees.y = 180.0
 	add_child(desk)
 	desk.setup()
@@ -94,37 +102,58 @@ func _build_expansion() -> void:
 	if _built_expansion:
 		return
 	_built_expansion = true
-	var belt := _add_belt(BELT2_CENTER, 90.0, BELT2_LENGTH)
+	var belt := _add_incoming(BELT2_FROM_X, BELT2_TO_X)
 	belt.name = "Belt2"
-	_add_container(Destinations.UNCLAIMED, Vector3(BELT2_CENTER.x, 0, BELT2_CENTER.z - BELT2_LENGTH / 2 - 1.05), 0.0)
-	_add_container(3, Vector3(CONTAINER_XS[3], 0, CONTAINER_Z), 180.0)
+	_add_outgoing(3)
 	Hall.update_board(board, state.destination_count())
 	for p in porters:
 		p.belts = belts
-		p.containers = containers
+		p.targets = outgoing
 
 
-func _add_belt(center: Vector3, yaw: float, length: float) -> Conveyor:
+## An incoming belt that comes out of a side wall, with a lost-bag cage at its end.
+func _add_incoming(from_x: float, to_x: float) -> Conveyor:
+	var dir := signf(to_x - from_x)
+	var length := absf(to_x - from_x)
 	var belt := Conveyor.new()
-	belt.position = center
-	belt.rotation_degrees.y = yaw
+	belt.position = Vector3((from_x + to_x) / 2, 0, BELT_Z)
+	belt.rotation_degrees.y = 0.0 if dir > 0 else 180.0
+	# Workers stand on the aisle side (+Z in the world).
+	belt.pickup_side = 1.0 if dir > 0 else -1.0
 	add_child(belt)
-	belt.setup(length, 1.2)
+	belt.setup(length, 1.2, false)
 	belt.set_running(false)
 	belts.append(belt)
+	var portal := WallPortal.new()
+	portal.position = Vector3(from_x - dir * 0.02, 0, BELT_Z)
+	portal.rotation_degrees.y = 90.0 * dir
+	add_child(portal)
+	portal.setup("", Vector2(1.6, 1.2), 0.5)
+	incoming_portals.append(portal)
+	var cage := UldContainer.new()
+	cage.name = "LostCage%d" % cages.size()
+	cage.position = Vector3(to_x + dir * 1.05, 0, BELT_Z)
+	cage.rotation_degrees.y = -90.0 * dir
+	add_child(cage)
+	cage.setup(Destinations.UNCLAIMED)
+	cage.bag_landed.connect(_on_bag_caged)
+	cages.append(cage)
 	return belt
 
 
-func _add_container(dest: int, pos: Vector3, yaw: float) -> UldContainer:
-	var c := UldContainer.new()
-	c.name = "Container_%s" % ("Lost%d" % containers.size() if dest < 0 else Destinations.code(dest))
-	c.position = pos
-	c.rotation_degrees.y = yaw
-	add_child(c)
-	c.setup(dest)
-	c.bag_landed.connect(_on_bag_landed)
-	containers.append(c)
-	return c
+func _add_outgoing(dest: int) -> OutgoingBelt:
+	var ob := OutgoingBelt.new()
+	ob.name = "Out_%s" % Destinations.code(dest)
+	ob.position = Vector3(OUT_XS[dest], 0, OUT_Z)
+	ob.rotation_degrees.y = -90.0 # belt runs toward +Z, through the front wall
+	add_child(ob)
+	var wall_inner := Hall.HALF_Z - 0.15
+	ob.setup(dest, Hall.HALF_Z - OUT_Z, wall_inner - 0.06 - OUT_Z, dest + 1)
+	ob.bag_landed.connect(_on_bag_landed)
+	ob.bag_delivered.connect(_on_bag_delivered)
+	outgoing.append(ob)
+	arrivals.open_route(dest, OUT_XS[dest], dest + 1)
+	return ob
 
 
 func _apply_upgrades() -> void:
@@ -133,9 +162,14 @@ func _apply_upgrades() -> void:
 	player.speed_mult = 1.25 if state.has("shoes") else 1.0
 	player.grip_mult = 1.35 if state.has("gloves") else 1.0
 	player.scan_range = Player.SCAN_REACH if state.has("scanner") else 3.0
+	var on := state.phase == BusinessState.Phase.WORKDAY
 	for b in belts:
 		b.speed = 1.6 if state.has("motor") else 1.2
-		b.set_running(state.phase == BusinessState.Phase.WORKDAY)
+		b.set_running(on)
+	for pt in incoming_portals:
+		pt.set_flashing(on)
+	for ob in outgoing:
+		ob.set_running(on, 1.2)
 	_sync_porters()
 
 
@@ -146,7 +180,7 @@ func _sync_porters() -> void:
 		p.position = Vector3(6.0 - porters.size() * 0.8, 0.05, 4.0)
 		p.aisle_z = AISLE_Z
 		p.belts = belts
-		p.containers = containers
+		p.targets = outgoing
 		add_child(p)
 		porters.append(p)
 	while porters.size() > state.porters:
@@ -161,7 +195,7 @@ func _sync_porters() -> void:
 
 func _on_new_game() -> void:
 	SaveGame.erase()
-	_clear_bags()
+	_clear_bags(true)
 	state.reset_new_game()
 	hud.close_menu()
 	SaveGame.save(state)
@@ -169,7 +203,7 @@ func _on_new_game() -> void:
 
 
 func _on_continue() -> void:
-	_clear_bags()
+	_clear_bags(true)
 	if not SaveGame.load_into(state):
 		state.reset_new_game()
 	hud.close_menu()
@@ -280,7 +314,9 @@ func _spawn_bag(dest: int = -1, kind: String = "", belt_index: int = -1) -> Bag:
 	return bag
 
 
-func _clear_bags() -> void:
+func _clear_bags(include_arrivals := false) -> void:
+	if include_arrivals and arrivals:
+		arrivals.clear()
 	for p in porters:
 		p.release()
 	for node in get_tree().get_nodes_in_group("bags"):
@@ -288,15 +324,14 @@ func _clear_bags() -> void:
 		node.queue_free()
 
 
-func _on_bag_landed(bag: Bag, c: UldContainer) -> void:
+## A bag settled on an outgoing belt: right flight pays, wrong flight costs.
+func _on_bag_landed(bag: Bag, ob: OutgoingBelt) -> void:
 	if state.phase != BusinessState.Phase.WORKDAY:
 		return
 	var by_staff: bool = bag.get_meta("by_staff", false)
-	if c.destination == Destinations.UNCLAIMED:
-		bag.mark_lost()
-		state.bag_unclaimed()
-	elif c.destination == bag.destination:
+	if ob.destination == bag.destination:
 		bag.mark_sorted()
+		ob.flash(true)
 		if bag.is_damaged:
 			state.today["sorted"] += 1
 		else:
@@ -304,5 +339,27 @@ func _on_bag_landed(bag: Bag, c: UldContainer) -> void:
 	else:
 		bag.remove_meta("by_staff")
 		bag.remove_meta("claimed")
-		bag.reject(Vector3(c.global_position.x, 0, AISLE_Z))
-		state.bag_wrong(Destinations.code(bag.destination))
+		ob.flash(false)
+		bag.reject(Vector3(ob.global_position.x, 0, AISLE_Z - 1.0))
+		# Charge once per mistake, not again if it bounces back on.
+		var now := Time.get_ticks_msec()
+		if bag.get_meta("rejected_by", "") != ob.name or now - int(bag.get_meta("rejected_at", 0)) > 6000:
+			state.bag_wrong(Destinations.code(bag.destination))
+		bag.set_meta("rejected_by", ob.name)
+		bag.set_meta("rejected_at", now)
+
+
+## A sorted bag went through the wall: it shows up on its carousel in arrivals.
+func _on_bag_delivered(bag: Bag, ob: OutgoingBelt) -> void:
+	var size := bag.size
+	var visual := bag.take_visual()
+	arrivals.receive(ob.destination, visual, size)
+	state.bag_delivered()
+
+
+func _on_bag_caged(bag: Bag, _c: UldContainer) -> void:
+	if state.phase != BusinessState.Phase.WORKDAY:
+		return
+	bag.mark_lost()
+	state.bag_unclaimed()
+

@@ -53,12 +53,16 @@ static func build(parent: Node3D, o: Dictionary) -> Node3D:
 	var pose: String = o.get("pose", "stand")
 
 	# Legs.
+	# Each leg hangs from a hip pivot so walkers can swing them.
 	for side: float in [-1.0, 1.0]:
-		var x: float = side * 0.1
-		_box(root, Vector3(0.11, 0.09, 0.27), Vector3(x, 0.045, -0.04), shoes, 0.04)
-		_taper(root, 0.052, 0.066, 0.44, Vector3(x, 0.31, 0), pants)
-		_ellip(root, Vector3(0.068, 0.07, 0.068), Vector3(x, 0.53, 0), pants)
-		_taper(root, 0.068, 0.09, 0.42, Vector3(x, 0.74, 0), pants)
+		var hip := Node3D.new()
+		hip.name = "HipL" if side < 0 else "HipR"
+		hip.position = Vector3(side * 0.1, 0.92, 0)
+		root.add_child(hip)
+		_box(hip, Vector3(0.11, 0.09, 0.27), Vector3(0, 0.045 - 0.92, -0.04), shoes, 0.04)
+		_taper(hip, 0.052, 0.066, 0.44, Vector3(0, 0.31 - 0.92, 0), pants)
+		_ellip(hip, Vector3(0.068, 0.07, 0.068), Vector3(0, 0.53 - 0.92, 0), pants)
+		_taper(hip, 0.068, 0.09, 0.42, Vector3(0, 0.74 - 0.92, 0), pants)
 	_ellip(root, Vector3(0.19, 0.12, 0.13), Vector3(0, 0.95, 0), pants)
 
 	# Upper body pivots at the hips so it can lean.
@@ -134,6 +138,7 @@ static func build(parent: Node3D, o: Dictionary) -> Node3D:
 		var sp: Vector3 = arm_pose[0]
 		var right_phone := pose == "phone" and side > 0
 		shoulder.rotation_degrees = Vector3(sp.x if (pose != "phone" or right_phone) else 6.0, 0, side * sp.z)
+		shoulder.set_meta("rest", shoulder.rotation_degrees)
 		_ellip(shoulder, Vector3(0.06, 0.055, 0.058), Vector3.ZERO, shirt)
 		_taper(shoulder, 0.044, 0.054, 0.28, Vector3(0, -0.15, 0), shirt)
 		var elbow := Node3D.new()
@@ -147,7 +152,55 @@ static func build(parent: Node3D, o: Dictionary) -> Node3D:
 		thumb.rotation_degrees.z = side * 25
 		if right_phone:
 			_box(elbow, Vector3(0.07, 0.14, 0.01), Vector3(0, -0.33, -0.02), MatKit.pbr(Color(0.05, 0.05, 0.06), 0.2), 0.008)
+	root.set_meta("lean", lean)
 	return root
+
+
+## Swing legs and arms for a walk cycle. `phase` advances with distance walked;
+## `amount` 0 = standing still (arms back in their pose), 1 = full stride.
+## Set `arms` false to keep the arms in pose (carrying something).
+static func animate_walk(person: Node3D, phase: float, amount: float, arms := true) -> void:
+	var swing := sin(phase) * 28.0 * amount
+	var hl := person.get_node_or_null("HipL") as Node3D
+	var hr := person.get_node_or_null("HipR") as Node3D
+	if hl:
+		hl.rotation_degrees.x = swing
+		hr.rotation_degrees.x = -swing
+	var upper := person.get_node_or_null("Upper") as Node3D
+	if upper == null:
+		return
+	upper.position.y = 0.95 + absf(sin(phase)) * 0.025 * amount
+	for nm in ["ShoulderL", "ShoulderR"]:
+		var sh := upper.get_node_or_null(nm) as Node3D
+		if sh == null:
+			continue
+		var rest: Vector3 = sh.get_meta("rest", Vector3.ZERO)
+		if arms:
+			var s := -1.0 if nm == "ShoulderL" else 1.0
+			sh.rotation_degrees = rest.lerp(Vector3(s * swing * 0.8, 0, rest.z), amount)
+		else:
+			sh.rotation_degrees = rest
+
+
+## Raise both arms forward as if holding a box (porters carrying a bag).
+static func set_carry(person: Node3D, on: bool) -> void:
+	var upper := person.get_node_or_null("Upper") as Node3D
+	if upper == null:
+		return
+	for nm in ["ShoulderL", "ShoulderR"]:
+		var sh := upper.get_node_or_null(nm) as Node3D
+		if sh == null:
+			continue
+		var s := -1.0 if nm == "ShoulderL" else 1.0
+		var rest: Vector3 = Vector3(40, 0, s * 8) if on else Vector3(4, 0, s * 6)
+		sh.set_meta("rest", rest)
+		sh.rotation_degrees = rest
+		var elbow := sh.get_child(sh.get_child_count() - 1) as Node3D
+		for c in sh.get_children():
+			if c is Node3D and not (c is MeshInstance3D):
+				elbow = c
+		if elbow:
+			elbow.rotation_degrees.x = 55.0 if on else 10.0
 
 
 static func _taper(p: Node3D, r_bottom: float, r_top: float, height: float, pos: Vector3, mat: Material, scl := Vector3.ONE) -> MeshInstance3D:

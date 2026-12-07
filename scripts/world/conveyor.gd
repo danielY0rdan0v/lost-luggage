@@ -9,6 +9,8 @@ const WIDTH := 1.1
 var length := 14.0
 var speed := 1.2
 var running := true
+## Which side workers stand on to pick bags off: +1 = local +Z, -1 = local -Z.
+var pickup_side := 1.0
 
 var _slats: Array[MeshInstance3D] = []
 var _slat_root: Node3D
@@ -62,7 +64,7 @@ func spawn_point() -> Vector3:
 func pickup_stand(global_near: Vector3) -> Vector3:
 	var local := to_local(global_near)
 	local.x = clampf(local.x, -length / 2 + 1.0, length / 2 - 0.5)
-	return to_global(Vector3(local.x, 0, WIDTH / 2 + 0.75))
+	return to_global(Vector3(local.x, 0, pickup_side * (WIDTH / 2 + 0.75)))
 
 
 func set_running(on: bool) -> void:
