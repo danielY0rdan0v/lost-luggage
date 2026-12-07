@@ -14,7 +14,7 @@ var _slats: Array[MeshInstance3D] = []
 var _slat_root: Node3D
 
 
-func setup(p_length: float, p_speed: float) -> void:
+func setup(p_length: float, p_speed: float, shroud := true) -> void:
 	length = p_length
 	speed = p_speed
 	var pm := PhysicsMaterial.new()
@@ -36,6 +36,12 @@ func setup(p_length: float, p_speed: float) -> void:
 		var p := Vector3(0, HEIGHT + 0.02, side * (WIDTH / 2 + 0.07))
 		MeshKit.add(self, MeshKit.rounded_box(Vector3(length, 0.1, 0.1), 0.045, 3), black, p)
 		_solid(Vector3(length, 0.1, 0.1), p)
+	if shroud:
+		_build_shroud()
+	_update_velocity()
+
+
+func _build_shroud() -> void:
 	# Shroud and rubber flaps where bags come in from airside.
 	var shroud_mat := MatKit.pbr(Color(0.45, 0.47, 0.5), 0.45, 0.8, 0.05, 0.3, 2.0)
 	var shroud_pos := Vector3(-length / 2 - 0.4, 0.75, 0)
@@ -45,7 +51,6 @@ func setup(p_length: float, p_speed: float) -> void:
 	var flap := MatKit.pbr(Color(0.02, 0.02, 0.02), 0.5)
 	for i in 9:
 		MeshKit.add(self, MeshKit.box(Vector3(0.01, 0.75, 0.115)), flap, Vector3(-length / 2 + 0.3, 0.92, -WIDTH / 2 + 0.06 + i * 0.125), Vector3(0, 0, randf_range(-5, 5)))
-	_update_velocity()
 
 
 ## Where new bags appear, in global space.
