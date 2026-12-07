@@ -50,6 +50,7 @@ func _run() -> void:
 			ps.step = Passenger.Step.WAIT
 			ps.set("_path", [] as Array[Vector3])
 			ps.look_at(Vector3(c.global_position.x, 0, ps.global_position.z), Vector3.UP)
+	main.hud.set_fps_visible(true)
 	await _frames(20)
 	var only: String = OS.get_cmdline_user_args()[0] if OS.get_cmdline_user_args().size() > 0 else ""
 	if only == "" or only == "wall":
@@ -68,6 +69,7 @@ func _run() -> void:
 		_place(p, Vector3(7.8, 0.05, 6.0), Vector3(7.8, 1.4, 12.0))
 		await _frames(6)
 		await _save("door")
+	main.hud.set_fps_visible(false)
 	SaveGame.erase()
 	quit()
 

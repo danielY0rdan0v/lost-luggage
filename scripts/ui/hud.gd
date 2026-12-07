@@ -28,11 +28,29 @@ var _crosshair: ColorRect
 var _overlay: PanelContainer
 var _overlay_box: VBoxContainer
 var _menu_open := false
+var _fps: Label
+var _fps_t := 0.0
+
+const SETTINGS_PATH := "user://settings.cfg"
 
 
 func bind(state: BusinessState) -> void:
 	_s = state
 	_build()
+	_fps = Label.new()
+	_fps.add_theme_font_size_override("font_size", 18)
+	_fps.add_theme_color_override("font_color", Color(0.75, 1.0, 0.6))
+	_fps.add_theme_color_override("font_outline_color", Color.BLACK)
+	_fps.add_theme_constant_override("outline_size", 4)
+	_fps.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	_fps.offset_left = 16
+	_fps.offset_top = -40
+	_fps.offset_bottom = -12
+	_fps.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_fps)
+	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS_PATH)
+	set_fps_visible(bool(cfg.get_value("display", "show_fps", false)))
 	state.changed.connect(_refresh)
 	state.toast.connect(show_toast)
 	state.money_popup.connect(_on_money_popup)
@@ -54,7 +72,29 @@ func show_toast(text: String, good: bool = true) -> void:
 	_toast_time = 3.0
 
 
+## F3 (or the pause menu) shows frames per second and frame time.
+func set_fps_visible(on: bool) -> void:
+	_fps.visible = on
+	_fps_t = 0.0
+	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS_PATH)
+	cfg.set_value("display", "show_fps", on)
+	cfg.save(SETTINGS_PATH)
+
+
+func _input(event: InputEvent) -> void:
+	if event.is_action_pressed("toggle_fps"):
+		set_fps_visible(not _fps.visible)
+		get_viewport().set_input_as_handled()
+
+
 func _process(delta: float) -> void:
+	if _fps.visible:
+		_fps_t -= delta
+		if _fps_t <= 0.0:
+			_fps_t = 0.25
+			var fps := Engine.get_frames_per_second()
+			_fps.text = "%d FPS  ·  %.1f ms" % [fps, 1000.0 / maxf(fps, 1.0)]
 	_toast_time -= delta
 	_toast.modulate.a = clampf(_toast_time / 0.6, 0.0, 1.0)
 
@@ -95,7 +135,7 @@ func _on_money_popup(amount: int, text: String) -> void:
 func show_title(can_continue: bool) -> void:
 	_open_overlay("LOST LUGGAGE")
 	_text("You've taken over the night-and-day baggage contract at a small airport.\nPut each bag on the belt for its flight, earn money, upgrade, hire porters and grow the business.")
-	_text("WASD move  ·  Mouse look  ·  E / Left click pick up & use  ·  F / Right click throw  ·  Shift run  ·  Esc pause", 18, Color(0.75, 0.75, 0.75))
+	_text("WASD move  ·  Mouse look  ·  E / Left click pick up & use  ·  F / Right click throw  ·  Shift run  ·  Esc pause  ·  F3 FPS", 18, Color(0.75, 0.75, 0.75))
 	if can_continue:
 		_button("Continue", func() -> void: continue_pressed.emit())
 	_button("New game", func() -> void: new_game_pressed.emit())
@@ -176,6 +216,9 @@ func show_pause() -> void:
 	_button("Resume", func() -> void:
 		_close_overlay()
 		resume_pressed.emit())
+	_button("Show FPS: %s  (F3)" % ("on" if _fps.visible else "off"), func() -> void:
+		set_fps_visible(not _fps.visible)
+		show_pause())
 	_button("Quit to desktop", func() -> void: quit_pressed.emit())
 
 

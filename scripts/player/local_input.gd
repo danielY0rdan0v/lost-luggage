@@ -25,6 +25,7 @@ static func ensure_actions() -> void:
 	_add("throw", [KEY_F], [JOY_BUTTON_B], [], [MOUSE_BUTTON_RIGHT])
 	_add("start_day", [KEY_ENTER, KEY_KP_ENTER], [JOY_BUTTON_START], [])
 	_add("pause", [KEY_ESCAPE, KEY_TAB], [JOY_BUTTON_BACK], [])
+	_add("toggle_fps", [KEY_F3], [], [])
 
 
 static func _add(action: StringName, keys: Array, buttons: Array, axes: Array, mouse: Array = []) -> void:

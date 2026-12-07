@@ -135,6 +135,17 @@ func _run() -> void:
 	await _frames(2)
 	_check(s.day == 2 and s.phase == BusinessState.Phase.PREP, "next day starts in prep")
 
+	# 9. F3 toggles the FPS counter.
+	var hud: Hud = main.hud
+	var was: bool = hud._fps.visible
+	var ev := InputEventAction.new()
+	ev.action = "toggle_fps"
+	ev.pressed = true
+	Input.parse_input_event(ev)
+	await _frames(15)
+	_check(hud._fps.visible != was and (not hud._fps.visible or hud._fps.text.contains("FPS")), "F3 toggles the FPS counter (%s)" % hud._fps.text)
+	hud.set_fps_visible(false)
+
 	SaveGame.erase()
 	print("SMOKE TEST %s (%d failures)" % ["PASSED" if _failures == 0 else "FAILED", _failures])
 	quit(0 if _failures == 0 else 1)
